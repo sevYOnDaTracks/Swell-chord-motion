@@ -83,4 +83,13 @@ if(SWELL_BUILD_TESTS)
     add_test(NAME ChordParity COMMAND SwellChordParity
         "${CMAKE_CURRENT_SOURCE_DIR}/Tests/ReferenceVoicings.txt"
         "${CMAKE_CURRENT_SOURCE_DIR}/Tests/OnceRanges.txt")
+
+    # Chord and bass heights must follow the degree: no octave folds, no drift
+    add_executable(SwellOctaveFollow Tests/OctaveFollow.cpp)
+    target_link_libraries(SwellOctaveFollow PRIVATE SwellChordMotion)
+    target_include_directories(SwellOctaveFollow PRIVATE Source
+        $<TARGET_PROPERTY:SwellChordMotion,INCLUDE_DIRECTORIES>)
+    target_compile_definitions(SwellOctaveFollow PRIVATE
+        $<TARGET_PROPERTY:SwellChordMotion,COMPILE_DEFINITIONS>)
+    add_test(NAME OctaveFollow COMMAND SwellOctaveFollow)
 endif()

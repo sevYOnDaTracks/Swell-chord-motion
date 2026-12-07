@@ -613,15 +613,6 @@ inline std::vector<int> stackVoicing (const std::vector<int>& positions, int roo
     return out;
 }
 
-inline std::vector<int> scaleTriad (int root, const Voicing& v)
-{
-    const auto& steps = scaleSteps (v.scale);
-    for (int d = 0; d < 7; ++d)
-        if ((keyPitch (v.key) + steps[(size_t) d]) % 12 == root)
-            if (auto triad = paletteChord (v.key, v.scale, d, 1))
-                return triad->intervals;
-    return {};
-}
 } // namespace detail
 
 // Resolve a style's pitch window in the current key. The OneMotion keyboard
@@ -631,44 +622,46 @@ inline int rangeStart (int styleStart, int key, int shift)
     return std::max (24, styleStart + keyPitch (key) + shift);
 }
 
-// Chord notes as OneMotion plays them (Chord tab: inversions on, chords from G3 up)
+// Semitones from the tonic up to the chord root (0-11). Registers follow it, so the chords of
+// degrees I to VII always climb, in every key: before, the voicings folded back at the range start
+// (three semitones under the tonic by default), which dropped VI and VII an octave under the tonic.
+inline int riseFromTonic (int root, int key)
+{
+    return ((root - keyPitch (key)) % 12 + 12) % 12;
+}
+
+// Lowest tonic at or above the bass range start: every bass root sits on or above it.
+inline int bassTonic (int start, int key)
+{
+    return start + ((keyPitch (key) - start) % 12 + 12) % 12;
+}
+
+// Root of the chord in the chord range. The tonic sits four semitones under the range start
+// (the nearest tonic when the start moves), so the reference range keeps the tonic between C3 and B3
+// (MIDI 48-59). Every other root sits riseFromTonic semitones above it.
+inline int chordRoot (const ChordItem& c, const Voicing& v, int target)
+{
+    const int anchor = rangeStart (target, v.key, v.chordShift) - (chordTarget + referenceRangeShift - 48);
+    int tonic = anchor + ((keyPitch (v.key) - anchor) % 12 + 12) % 12;
+    if (tonic - anchor > 6) tonic -= 12;
+    if (tonic < 24) tonic += 12;
+    return tonic + riseFromTonic (c.root, v.key);
+}
+
+// Chord notes, stacked up from the root (root position). The pitch of a chord therefore follows its
+// degree: I to VII climb in regular steps, in every key and scale, and a chord sounds at the same
+// height wherever it appears in a progression (no voice leading that could drift up or down).
 inline std::vector<int> chordStack (const ChordItem& c, const Voicing& v, int numNotes, int target)
 {
     if (c.intervals.empty())
         return {};
-
-    // sus chords take the inversion of the scale triad on the same root
-    auto ref = c.intervals;
-    if (c.intervals == std::vector<int> { 0, 2, 7 } || c.intervals == std::vector<int> { 0, 5, 7 })
-        if (auto triad = detail::scaleTriad (c.root, v); ! triad.empty())
-            ref = triad;
-
-    target = rangeStart (target, v.key, v.chordShift);
-    const int rootBase = 48 + keyPitch (v.key) + (c.root - keyPitch (v.key) + 12) % 12;
-    auto firstNote = [&] (int b, int base)
-    {
-        const auto s = detail::stackVoicing (ref, base, b, numNotes, false);
-        return s.empty() ? base : s.front();
-    };
-
-    int inversion = 0;
-    int n = 0, best = 99999;
-    for (int i = 0; i < 20; ++i)
-    {
-        const int first = firstNote (n, rootBase);
-        const int distance = first < target ? 999 : first - target;
-        if (distance > best) break;
-        best = distance;
-        inversion = n;
-        n += target > first ? 1 : -1;
-    }
-    return detail::stackVoicing (c.intervals, rootBase, inversion, numNotes, false);
+    return detail::stackVoicing (c.intervals, chordRoot (c, v, target), 0, numNotes, false);
 }
 
-inline std::vector<int> bassStack (const ChordItem& c, int start)
+inline std::vector<int> bassStack (const ChordItem& c, int start, int key)
 {
     if (c.intervals.empty()) return {};
-    const int lowest = start + ((c.root - start % 12 + 12) % 12);
+    const int lowest = bassTonic (start, key) + riseFromTonic (c.root, key);
     return detail::stackVoicing (c.intervals, lowest, 0, 999, true);
 }
 
@@ -753,12 +746,11 @@ inline std::vector<NoteEvent> renderProgression (const Progression& prog, const 
     // Voicings per chord
     const int chordTargetNote = 12 * chordPart.octave + chordPart.octaveOffset;
     const int bassStart = rangeStart (12 * bassPart.octave + bassPart.octaveOffset, voicing.key, voicing.bassShift);
-    const int chordStart = rangeStart (chordTargetNote, voicing.key, voicing.chordShift);
     std::vector<std::vector<int>> chordNotesOf, bassNotesOf;
     for (const auto& c : prog)
     {
         chordNotesOf.push_back (chordStack (c, voicing, chordInfo.numNotes, chordTargetNote));
-        bassNotesOf.push_back (bassStack (c, bassStart));
+        bassNotesOf.push_back (bassStack (c, bassStart, voicing.key));
     }
 
     constexpr double releaseGap = 0.02 * 100.0 / 60.0;   // OneMotion lets go 20 ms early (in beats at 100 BPM)
@@ -953,7 +945,9 @@ inline std::vector<NoteEvent> renderProgression (const Progression& prog, const 
                 u += e.halfSteps * h;
                 if (e.fit)
                 {
-                    const int k = (isBass ? bassStart : chordStart) - 12 * d;
+                    // The window climbs with the chord root, like the voicings
+                    const int k = (isBass ? bassTonic (bassStart, voicing.key) + riseFromTonic (chord.root, voicing.key)
+                                          : chordRoot (chord, voicing, chordTargetNote)) - 12 * d;
                     while (u < k) u += 12;
                     while (u >= k + 12) u -= 12;
                 }
