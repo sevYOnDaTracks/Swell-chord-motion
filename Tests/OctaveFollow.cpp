@@ -53,16 +53,33 @@ void checkEMajorReport()
     Progression prog;
     for (int d = 0; d < 7; ++d) prog.push_back (*paletteChord (key, scale, d, 1));
     const auto heard = render (prog, { key, scale }, once);
-    // Bass E F# G# A B C# D#, then each triad stacked on its root two octaves higher
+    // Bass E F# G# A B C# D#
     const int bass[] { 28, 30, 32, 33, 35, 37, 39 };
-    const std::vector<std::vector<int>> chords { { 52, 56, 59 }, { 54, 57, 61 }, { 56, 59, 63 }, { 57, 61, 64 },
-                                                 { 59, 63, 66 }, { 61, 64, 68 }, { 63, 66, 69 } };
+    // Each triad: its fifth under the root, the root two octaves above the bass, then the third
+    const std::vector<std::vector<int>> chords { { 47, 52, 56 }, { 49, 54, 57 }, { 51, 56, 59 }, { 52, 57, 61 },
+                                                 { 54, 59, 63 }, { 56, 61, 64 }, { 57, 63, 66 } };
     for (size_t d = 0; d < 7; ++d)
     {
         auto c = heard[d].chord;
         std::sort (c.begin(), c.end());
         check (heard[d].bass == std::vector<int> { bass[d] }, "E major bass, degree " + String ((int) d + 1));
         check (c == chords[d], "E major chord, degree " + String ((int) d + 1));
+    }
+}
+
+// The example from the user's piano roll: Am - G - F in C major, each chord with its fifth under the
+// root, moving down with the bass (FL Studio names: A2 | E4 A4 C5, G2 | D4 G4 B4, F2 | C4 F4 A4).
+void checkAmGFExample()
+{
+    Progression prog { *paletteChord (0, 0, 5, 1), *paletteChord (0, 0, 4, 1), *paletteChord (0, 0, 3, 1) };
+    const auto heard = render (prog, { 0, 0 }, styleNames().indexOf ("Once"));
+    const std::vector<std::vector<int>> chords { { 52, 57, 60 }, { 50, 55, 59 }, { 48, 53, 57 } };
+    const int bass[] { 33, 31, 29 };
+    for (size_t i = 0; i < 3; ++i)
+    {
+        auto c = heard[i].chord;
+        std::sort (c.begin(), c.end());
+        check (c == chords[i] && heard[i].bass == std::vector<int> { bass[i] }, "Am - G - F example, chord " + String ((int) i + 1));
     }
 }
 
@@ -81,15 +98,18 @@ void checkPaletteClimbs()
                     if (! chord) continue;
                     const auto heard = render ({ *chord }, { key, scale }, once).front();
                     const String where = label (key, scale) + " row " + String (row) + " degree " + String (d + 1);
-                    // Root position: the chord stands on its root, the bass two octaves under it
-                    check (heard.lowChord() % 12 == chord->root, "Not in root position: " + where);
-                    check (heard.lowChord() - heard.lowBass() == 24, "Bass is not two octaves under the chord: " + where);
+                    // The chord is built around its root, two octaves above the bass, with at most its fifth under it
+                    check (std::find (heard.chord.begin(), heard.chord.end(), heard.lowBass() + 24) != heard.chord.end(),
+                           "Root missing two octaves above the bass: " + where);
+                    check (heard.lowChord() >= heard.lowBass() + 24 - 7 && heard.lowChord() <= heard.lowBass() + 24,
+                           "Chord not around its root: " + where);
                     if (previous)
                     {
+                        // Neighbours with different fifths (b5, #5) may share their lowest note, never fall an octave
                         check (heard.lowBass() > previous->lowBass(), "Bass fell: " + where);
-                        check (heard.lowChord() > previous->lowChord(), "Chord fell: " + where);
-                        check (heard.highChord() >= previous->highChord(), "Top note fell: " + where);
                         check (heard.meanChord() > previous->meanChord(), "Chord got lower: " + where);
+                        check (heard.lowChord() >= previous->lowChord() - 2, "Chord fell: " + where);
+                        check (heard.highChord() >= previous->highChord() - 2, "Top note fell: " + where);
                     }
                     previous = heard;
                 }
@@ -181,7 +201,7 @@ void checkRangesKeepOrder()
                 if (previous)
                 {
                     check (heard.lowBass() > previous->lowBass(), "Bass fell: " + where);
-                    check (heard.lowChord() > previous->lowChord(), "Chord fell: " + where);
+                    check (heard.meanChord() > previous->meanChord(), "Chord got lower: " + where);
                 }
                 previous = heard;
             }
@@ -234,6 +254,7 @@ int main()
     swell::Licence::unlockForTesting(); // rendu hors ligne, sans fichier de licence
     ScopedJuceInitialiser_GUI gui;
     checkEMajorReport();
+    checkAmGFExample();
     checkPaletteClimbs();
     checkStylesClimb();
     checkNoDrift();

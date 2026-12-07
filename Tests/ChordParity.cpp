@@ -162,8 +162,8 @@ void checkReferenceRanges (const File& reference)
     // their degree (root position, rising from the tonic), these no longer copy OneMotion's
     // inversions, which folded degrees VI and VII back under the tonic.
     const auto major = StringArray::fromTokens (
-        "ba1cc9aa c5e14a30 980a0d5e 91603521 2eaa827c 8f342a23 b6540541 e762cf38 "
-        "81b19ef4 aea6b613 76a8665c 94e185c6 c5e14a30 91603521 b6540541 81b19ef4 76a8665c", " ", "");
+        "88937a88 b6f9c0e3 c27a4614 ebc6a2c5 378a5f18 b643c1ea 957f5eef d33161c8 "
+        "415ea68c b21abccf 50891d06 88a2c9b3 b6f9c0e3 ebc6a2c5 957f5eef 415ea68c 50891d06", " ", "");
     for (int key = 0; key < keyNames.size(); ++key)
     {
         StringArray cells;
@@ -183,7 +183,7 @@ void checkBMajorPreviewAndFile()
     choose (proc, "key", 6);
     choose (proc, "style", styleNames().indexOf ("Once"));
     const auto chord = *paletteChord (6, 0, 3, 1);
-    const std::vector<int> reference {35, 59, 63, 66};
+    const std::vector<int> reference {35, 54, 59, 63};   // B1 | F#3 B3 D#4
     proc.clearProgression();
     proc.insertChord (chord, -1);
     auto file = exportAndRead (proc);

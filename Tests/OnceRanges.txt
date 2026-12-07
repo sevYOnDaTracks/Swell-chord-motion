@@ -1,49 +1,49 @@
-Major|7809c131
-Dorian|3fcad58e
-Phrygian|a197630e
-Lydian|54c6fc0d
-Mixolydian|6b08cdcb
-Minor|27d4ee47
-Locrian|9e1b811
-Harmonic major|e4360859
-Dorian b5|137f7ba9
-Phrygian b4|5dfbc547
-Lydian b3|96a3b5f4
-Mixolydian b2|c7cb6fc8
-Lydian #2 #5|d474de39
-Locrian bb7|9e09a41f
-Harmonic minor|9960eec1
-Locrian #6|5e8ab589
-Major #5|1033a0d1
-Dorian #4|9252262e
-Phrygian Dominant|651919e8
-Lydian #2|f16191d
-Super-Locrian bb7|88a1447a
-Melodic minor|fde245f2
-Dorian b9|2c0c3758
-Lydian #5|73c21eef
-Lydian Dominant|70d49c6e
-Mixolydian b6|d54c5e2a
-Locrian #2|1c24252f
-Super-Locrian|cbbbf4f5
-Double harmonic major|49690b83
-Lydian #2 #6|d485423b
-Ultra-Phrygian|26c0f2ea
-Hungarian minor|2fbc4459
-Oriental|e3264e96
-Ionian #2 #5|f8790434
-Locrian bb3 bb7|b338229e
-Neapolitan major|14881650
-Leading whole-tone|629d5781
-Lydian Dominant #5|ebcc83cb
-Lydian Dominant b6|d000cab7
-Major locrian|6dc4b26f
-Semi-Locrian b4|11873fb9
-Super-Locrian bb3|58267c4c
-Neapolitan minor|627790ce
-Lydian #6|4e5b27f3
-Mixolydian #5|853ca3f3
-Aeolian #4|3e52a836
-Locrian Dominant|cd0e87ea
-Ionian #2|8261e276
-Ultra-Locrian bb3|441b32ae
+Major|525d6c2b
+Dorian|60531476
+Phrygian|251e8fc7
+Lydian|a7de9bee
+Mixolydian|75ced653
+Minor|dc572293
+Locrian|d1f2b3b5
+Harmonic major|8d4585fe
+Dorian b5|4e6bff2d
+Phrygian b4|c4486951
+Lydian b3|1b8c6319
+Mixolydian b2|2a99690d
+Lydian #2 #5|6c34761f
+Locrian bb7|24f386ce
+Harmonic minor|34d72c13
+Locrian #6|7c01da8f
+Major #5|1e4f4ebd
+Dorian #4|d5d0d701
+Phrygian Dominant|90083b24
+Lydian #2|3e0b33c0
+Super-Locrian bb7|d1d86522
+Melodic minor|ecb92506
+Dorian b9|c3032d95
+Lydian #5|46508fad
+Lydian Dominant|e1c5248a
+Mixolydian b6|b7383b91
+Locrian #2|c70698f
+Super-Locrian|e07d2341
+Double harmonic major|8a380b4b
+Lydian #2 #6|5fa00046
+Ultra-Phrygian|2bd56f58
+Hungarian minor|ada090f7
+Oriental|dc0f0b15
+Ionian #2 #5|56698736
+Locrian bb3 bb7|823736bf
+Neapolitan major|505fbf52
+Leading whole-tone|221fe62e
+Lydian Dominant #5|6b19b35e
+Lydian Dominant b6|f1a3a677
+Major locrian|fd933b7e
+Semi-Locrian b4|10d8ae6
+Super-Locrian bb3|f14954b0
+Neapolitan minor|8732acbf
+Lydian #6|d4e3d5e6
+Mixolydian #5|16a3c9a2
+Aeolian #4|b6bad855
+Locrian Dominant|48ceb6e5
+Ionian #2|b8d6c059
+Ultra-Locrian bb3|59dc0292

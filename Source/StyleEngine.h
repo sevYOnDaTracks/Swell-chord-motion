@@ -648,14 +648,29 @@ inline int chordRoot (const ChordItem& c, const Voicing& v, int target)
     return tonic + riseFromTonic (c.root, v.key);
 }
 
-// Chord notes, stacked up from the root (root position). The pitch of a chord therefore follows its
-// degree: I to VII climb in regular steps, in every key and scale, and a chord sounds at the same
-// height wherever it appears in a progression (no voice leading that could drift up or down).
+// Chord notes around their root: the fifth goes an octave down, under the root, and the other tones
+// stack up from there (C major in C: G2 C3 E3, Am: E3 A3 C4, G: D3 G3 B3, F: C3 F3 A3). Every chord
+// keeps this same shape and its root follows its degree, so the chords move with the bass in regular
+// steps, in every key and scale, and a chord sounds at the same height wherever it appears in a
+// progression (no voice leading that could drift up or down). Chords without a fifth (5 to 8 semitones
+// above the root) stay in root position.
 inline std::vector<int> chordStack (const ChordItem& c, const Voicing& v, int numNotes, int target)
 {
     if (c.intervals.empty())
         return {};
-    return detail::stackVoicing (c.intervals, chordRoot (c, v, target), 0, numNotes, false);
+    const int root = chordRoot (c, v, target);
+    auto notes = detail::stackVoicing (c.intervals, root, 0, numNotes, false);
+    int fifth = -1;
+    for (int interval : c.intervals)
+        if (interval >= 5 && interval <= 8 && (fifth < 0 || std::abs (interval - 7) < std::abs (fifth - 7)))
+            fifth = interval;
+    // Only the fifth moves under the root (a major seventh down there would clash with the root)
+    if (auto it = std::find (notes.begin(), notes.end(), root + fifth); fifth > 0 && it != notes.end())
+    {
+        notes.erase (it);
+        notes.insert (notes.begin(), root + fifth - 12);
+    }
+    return notes;
 }
 
 inline std::vector<int> bassStack (const ChordItem& c, int start, int key)
