@@ -17,6 +17,20 @@ jobs:
         if: runner.os == 'macOS'
         run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DSWELL_BUILD_TESTS=ON -DSWELL_COPY_AFTER_BUILD=OFF '-DCMAKE_OSX_ARCHITECTURES=arm64;x86_64' -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0
       - run: cmake --build build --config Release --parallel 3
+      - name: Check static C++ runtime (no VCRUNTIME / MSVCP DLL)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath
+          $dumpbin = Get-ChildItem "$vs\VC\Tools\MSVC" -Recurse -Filter dumpbin.exe | Where-Object { $_.FullName -match 'Hostx64\\x64' } | Select-Object -First 1
+          if (-not $dumpbin) { throw 'dumpbin not found' }
+          $release = 'build/SwellChordMotion_artefacts/Release'
+          foreach ($bin in @("$release/VST3/Swell Chord Motion.vst3/Contents/x86_64-win/Swell Chord Motion.vst3", "$release/Standalone/Swell Chord Motion.exe")) {
+            if (!(Test-Path -LiteralPath $bin)) { throw "Missing $bin" }
+            $deps = & $dumpbin.FullName /dependents $bin | Out-String
+            Write-Host $deps
+            if ($deps -match '(?i)vcruntime|msvcp|api-ms-win-crt') { throw "$bin depends on the Visual C++ runtime DLLs" }
+          }
       - run: ctest --test-dir build -C Release --output-on-failure
       - name: Sign and package macOS bundles
         if: runner.os == 'macOS'
