@@ -1,5 +1,6 @@
 #include "PluginEditor.h"
 #include "SwellLink.h"
+#include "DisplayNames.h"
 
 using namespace juce;
 using namespace SwellColours;
@@ -27,6 +28,20 @@ std::optional<ChordEngine::ChordItem> parseChord (const String& description)
     for (const auto& s : StringArray::fromTokens (parts[2], ",", {}))
         c.intervals.push_back (s.getIntValue());
     return c;
+}
+void showExportError()
+{
+    AlertWindow::showMessageBoxAsync (MessageBoxIconType::WarningIcon, swell::tr ("MIDI export", "Export MIDI", "Exportación MIDI"),
+                                      swell::tr ("Could not write the MIDI file in Documents/Swell Chord Motion.",
+                                                 "Impossible d'écrire le fichier MIDI dans Documents/Swell Chord Motion.",
+                                                 "No se pudo escribir el archivo MIDI en Documentos/Swell Chord Motion."));
+}
+
+String idleHint()
+{
+    return swell::tr ("Scroll for later beats  -  Point to a note for velocity",
+                      "Fais défiler pour les temps suivants  -  Survole une note pour sa vélocité",
+                      "Desplázate para ver los tiempos siguientes  -  Pasa sobre una nota para ver su velocidad");
 }
 } // namespace
 
@@ -193,7 +208,9 @@ void ProgressionLane::paint (Graphics& g)
     {
         g.setColour (dim);
         g.setFont (swellFont (13.0f));
-        g.drawText ("Drag chords here (or double-click a chord)", b, Justification::centred);
+        g.drawText (swell::tr ("Drag chords here (or double-click a chord)",
+                               "Glisse des accords ici (ou double-clique sur un accord)",
+                               "Arrastra acordes aquí (o haz doble clic en un acorde)"), b, Justification::centred);
     }
 
     for (int i = 0; i < (int) items.size(); ++i)
@@ -262,7 +279,7 @@ void ProgressionLane::showMenu (int index)
 {
     PopupMenu durations;
     for (int beats : { 1, 2, 3, 4, 6, 8, 12, 16 })
-        durations.addItem (100 + beats, String (beats) + (beats == 1 ? " beat" : " beats"), true, items[(size_t) index].beats == beats);
+        durations.addItem (100 + beats, String (beats) + (beats == 1 ? swell::tr (" beat", " temps", " tiempo") : swell::tr (" beats", " temps", " tiempos")), true, items[(size_t) index].beats == beats);
 
     const auto v = proc.getVoicing();
     const auto& chord = items[(size_t) index];
@@ -271,7 +288,7 @@ void ProgressionLane::showMenu (int index)
         roots.addItem (200 + pitch, ChordEngine::noteName (pitch, v.key, v.scale), true, chord.root == pitch);
 
     PopupMenu menu;
-    menu.addSubMenu ("Root", roots);
+    menu.addSubMenu (swell::tr ("Root", "Fondamentale", "Fundamental"), roots);
     PopupMenu types;
     for (const String family : { "Major", "Minor", "Diminished", "Suspended", "Power" })
     {
@@ -280,16 +297,16 @@ void ProgressionLane::showMenu (int index)
         for (const auto& q : ChordEngine::qualities())
         {
             if (q.group != nullptr && family == q.group)
-                group.addItem (id, q.menuLabel, true, chord.intervals == q.intervals
+                group.addItem (id, DisplayNames::chordFamily (q.menuLabel), true, chord.intervals == q.intervals
                                && (chord.symbol.isEmpty() || chord.symbol == q.suffix));
             ++id;
         }
-        types.addSubMenu (family, group);
+        types.addSubMenu (DisplayNames::chordFamily (family), group);
     }
-    menu.addSubMenu ("Chord type", types);
-    menu.addSubMenu ("Duration", durations);
-    menu.addItem (1, "Duplicate");
-    menu.addItem (2, "Delete");
+    menu.addSubMenu (swell::tr ("Chord type", "Type d'accord", "Tipo de acorde"), types);
+    menu.addSubMenu (swell::tr ("Duration", "Durée", "Duración"), durations);
+    menu.addItem (1, swell::tr ("Duplicate", "Dupliquer", "Duplicar"));
+    menu.addItem (2, swell::tr ("Delete", "Supprimer", "Eliminar"));
 
     menu.showMenuAsync (PopupMenu::Options(), [this, index, safe = Component::SafePointer<ProgressionLane> (this)] (int result)
     {
@@ -373,7 +390,7 @@ void MidiDragButton::paint (Graphics& g)
     g.drawRoundedRectangle (r, 6.0f, 1.0f);
     g.setColour (background);
     g.setFont (swellFont (13.0f, true));
-    g.drawText (String (CharPointer_UTF8 ("DRAG MIDI \xe2\x86\x93")), r, Justification::centred);
+    g.drawText (swell::tr ("DRAG MIDI \xe2\x86\x93", "GLISSER MIDI \xe2\x86\x93", "ARRASTRAR MIDI \xe2\x86\x93"), r, Justification::centred);
 }
 
 void MidiDragButton::mouseDrag (const MouseEvent& e)
@@ -386,7 +403,7 @@ void MidiDragButton::mouseDrag (const MouseEvent& e)
     if (file.existsAsFile())
         DragAndDropContainer::performExternalDragDropOfFiles ({ file.getFullPathName() }, false, this);
     else
-        AlertWindow::showMessageBoxAsync (MessageBoxIconType::WarningIcon, "MIDI export", "Could not write the MIDI file in Documents/Swell Chord Motion.");
+        showExportError();
 }
 
 void MidiDragButton::mouseUp (const MouseEvent&)
@@ -395,7 +412,7 @@ void MidiDragButton::mouseUp (const MouseEvent&)
     {
         auto file = proc.exportMidiFile();
         if (file.existsAsFile()) file.revealToUser();
-        else AlertWindow::showMessageBoxAsync (MessageBoxIconType::WarningIcon, "MIDI export", "Could not write the MIDI file in Documents/Swell Chord Motion.");
+        else showExportError();
     }
     dragging = false;
 }
@@ -455,7 +472,7 @@ void ResultRoll::refresh()
     low = jlimit (0, 125, low - 1);
     high = jlimit (low + 1, 127, high + 1);
     offset = jlimit (0.0, jmax (0.0, length - 4.0), offset);
-    selection = "Scroll for later beats  -  Point to a note for velocity";
+    selection = idleHint();
     if (getParentComponent()) getParentComponent()->repaint();
     repaint();
 }
@@ -505,9 +522,9 @@ void ResultRoll::mouseMove (const MouseEvent& e)
         if (boundsFor (note).contains (e.position))
         {
             const auto v = proc.getVoicing();
-            selection = String (note.channel == 1 ? "Chord" : "Bass") + "   "
+            selection = (note.channel == 1 ? swell::tr ("Chord", "Accord", "Acorde") : swell::tr ("Bass", "Basse", "Bajo")) + "   "
                         + ChordEngine::noteName (note.pitch, v.key, v.scale) + String (note.pitch / 12 - 1)
-                        + "   -   Velocity " + String (note.velocity);
+                        + "   -   " + swell::tr ("Velocity ", "Vélocité ", "Velocidad ") + String (note.velocity);
             getParentComponent()->repaint();
             return;
         }
@@ -516,7 +533,7 @@ void ResultRoll::mouseMove (const MouseEvent& e)
 
 void ResultRoll::mouseExit (const MouseEvent&)
 {
-    selection = "Scroll for later beats  -  Point to a note for velocity";
+    selection = idleHint();
     if (getParentComponent()) getParentComponent()->repaint();
 }
 
@@ -549,26 +566,28 @@ SwellChordMotionEditor::SwellChordMotionEditor (SwellChordMotionProcessor& p)
 
     setupCaption (volLabel, "VOL");
     setupCaption (instrLabel, "INSTR");
-    setupCaption (styleLabel, "STYLE");
-    setupCaption (scaleLabel, "SCALE");
+    setupCaption (styleLabel, swell::tr ("STYLE", "STYLE", "ESTILO"));
+    setupCaption (scaleLabel, swell::tr ("SCALE", "GAMME", "ESCALA"));
     setupCaption (effectLabel, "FX");
     setupCaption (bpmLabel, "TEMPO");
     setupCaption (arpLabel, "ARP");
-    setupCaption (arpStepLabel, "STEP");
+    setupCaption (arpStepLabel, swell::tr ("STEP", "PAS", "PASO"));
 
-    setupCaption (velocityLabel, "VEL");
+    setupCaption (velocityLabel, swell::tr ("VEL", "VÉL", "VEL"));
     setupBar (velocitySlider, "velocity");
-    velocitySlider.setTooltip ("MIDI note velocity (1-127), used for playback and drag-and-drop");
+    velocitySlider.setTooltip (swell::tr ("MIDI note velocity (1-127), used for playback and drag-and-drop",
+                                          "Vélocité des notes MIDI (1-127), pour la lecture et le glisser-déposer",
+                                          "Velocidad de las notas MIDI (1-127), para la reproducción y el arrastrar y soltar"));
     setupBar (volSlider, "vol");
     setupBar (bpmSlider, "bpm");
     hostBpmDisplay.setFont (swellFont (15.0f, true));
     hostBpmDisplay.setColour (Label::textColourId, background);
     hostBpmDisplay.setColour (Label::backgroundColourId, orange);
     hostBpmDisplay.setJustificationType (Justification::centred);
-    hostBpmDisplay.setTooltip ("Tempo synced to the DAW");
+    hostBpmDisplay.setTooltip (swell::tr ("Tempo synced to the DAW", "Tempo synchronisé sur le DAW", "Tempo sincronizado con el DAW"));
     addChildComponent (hostBpmDisplay);
-    setupCombo (instrBox, Instruments::names, "instr");
-    setupCombo (styleBox, ChordEngine::styleNames(), "style");
+    setupCombo (instrBox, DisplayNames::instrumentNames(), "instr");
+    setupCombo (styleBox, DisplayNames::styleNames(), "style");
     styleBox.onChange = [this]
     {
         // Like OneMotion, a style can come with its own tempo (when the DAW does not drive it)
@@ -578,27 +597,29 @@ SwellChordMotionEditor::SwellChordMotionEditor (SwellChordMotionProcessor& p)
                 p->setValueNotifyingHost (p->convertTo0to1 ((float) tempo));
     };
     setupCombo (keyBox, ChordEngine::keyNames, "key");
-    setupCombo (scaleBox, ChordEngine::scaleNames, "scale");
-    setupCombo (effectBox, Instruments::effectNames, "effect");
-    setupCombo (arpBox, ChordEngine::arpNames(), "arp");
+    setupCombo (scaleBox, DisplayNames::scaleNames(), "scale");
+    setupCombo (effectBox, DisplayNames::effectNames(), "effect");
+    setupCombo (arpBox, DisplayNames::arpNames(), "arp");
     setupCombo (arpStepBox, ChordEngine::arpStepNames, "arpStep");
-    arpBox.setTooltip ("Arpeggio pattern: 1 = lowest chord note, x = rest. Replaces the chord part of the style, keeps its bass");
-    arpStepBox.setTooltip ("Length of each arpeggio step");
+    arpBox.setTooltip (swell::tr ("Arpeggio pattern: 1 = lowest chord note, x = rest. Replaces the chord part of the style, keeps its bass",
+                                  "Motif d'arpège : 1 = note la plus grave de l'accord, x = silence. Remplace la partie accords du style, garde sa basse",
+                                  "Patrón de arpegio: 1 = nota más grave del acorde, x = silencio. Sustituye la parte de acordes del estilo y mantiene su bajo"));
+    arpStepBox.setTooltip (swell::tr ("Length of each arpeggio step", "Durée de chaque pas d'arpège", "Duración de cada paso del arpegio"));
 
     arpMirrorButton.setClickingTogglesState (true);
-    arpMirrorButton.setTooltip ("Count the notes from the top of the chord down");
+    arpMirrorButton.setTooltip (swell::tr ("Count the notes from the top of the chord down", "Compte les notes du haut de l'accord vers le bas", "Cuenta las notas desde la parte alta del acorde hacia abajo"));
     addAndMakeVisible (arpMirrorButton);
     arpMirrorAttachment = std::make_unique<AudioProcessorValueTreeState::ButtonAttachment> (proc.apvts, "arpMirror", arpMirrorButton);
 
     rangesButton.onClick = [this] { showRanges(); };
-    rangesButton.setTooltip ("Set the starting notes of the bass and chord ranges");
+    rangesButton.setTooltip (swell::tr ("Set the starting notes of the bass and chord ranges", "Règle les notes de départ des registres de basse et d'accords", "Ajusta las notas iniciales de los registros de bajo y de acordes"));
     for (auto* button : { &chordsTab, &resultTab, &holdButton, &rangesButton })
         addAndMakeVisible (button);
     chordsTab.onClick = [this] { showResult (false); };
     resultTab.onClick = [this] { showResult (true); };
     chordsTab.setToggleState (true, dontSendNotification);
     holdButton.setClickingTogglesState (true);
-    holdButton.setTooltip ("Keep the palette chord sounding after releasing the mouse");
+    holdButton.setTooltip (swell::tr ("Keep the palette chord sounding after releasing the mouse", "Laisse sonner l'accord de la palette après avoir relâché la souris", "Mantiene sonando el acorde de la paleta al soltar el ratón"));
     holdButton.onClick = [this]
     {
         for (auto& cell : cells)
@@ -686,7 +707,7 @@ void SwellChordMotionEditor::useSwellKey()
     const auto k = SwellLink::read();
     if (! k.isValid())
     {
-        swellKeyButton.setButtonText ("NO KEY YET");
+        swellKeyButton.setButtonText (swell::tr ("NO KEY YET", "AUCUNE TONALITÉ", "SIN TONALIDAD"));
         swellKeyFlashUntil = Time::getMillisecondCounter() + 2500;
         return;
     }
@@ -703,7 +724,7 @@ void SwellChordMotionEditor::useSwellKey()
     set ("key", k.tonic);
     set ("scale", k.minor ? 1 : 0);   // scaleNames: 0 = Major, 1 = Minor
 
-    swellKeyButton.setButtonText (ChordEngine::keyNames[k.tonic] + (k.minor ? " MIN" : " MAJ"));
+    swellKeyButton.setButtonText (ChordEngine::keyNames[k.tonic] + (k.minor ? swell::tr (" MIN", " MIN", " MENOR") : swell::tr (" MAJ", " MAJ", " MAYOR")));
     swellKeyFlashUntil = Time::getMillisecondCounter() + 2500;
 }
 
@@ -738,7 +759,7 @@ void SwellChordMotionEditor::refreshPalette()
             cells[(size_t) (row * 7 + degree)]->setChord (c, c ? ChordEngine::chordName (*c, key, scale) : String());
         }
 
-    paletteTitle = "Chords in " + ChordEngine::keyNames[key] + " " + ChordEngine::scaleNames[scale];
+    paletteTitle = swell::tr ("Chords in ", "Accords en ", "Acordes en ") + ChordEngine::keyNames[key] + " " + DisplayNames::scaleName (ChordEngine::scaleNames[scale]);
     repaint (paletteTitleArea);
     lane.refresh();
 }
@@ -782,10 +803,10 @@ void SwellChordMotionEditor::showRanges()
         return menu;
     };
     PopupMenu ranges;
-    ranges.addSubMenu ("Chord range starts at", choices (chordPart, v.chordShift, 100));
-    ranges.addSubMenu ("Bass range starts at", choices (style.bass, v.bassShift, 200));
+    ranges.addSubMenu (swell::tr ("Chord range starts at", "Registre des accords à partir de", "Registro de acordes desde"), choices (chordPart, v.chordShift, 100));
+    ranges.addSubMenu (swell::tr ("Bass range starts at", "Registre de basse à partir de", "Registro de bajo desde"), choices (style.bass, v.bassShift, 200));
     ranges.addSeparator();
-    ranges.addItem (1, "Reset to reference");
+    ranges.addItem (1, swell::tr ("Reset to reference", "Revenir à la référence", "Volver a la referencia"));
     ranges.showMenuAsync (PopupMenu::Options().withTargetComponent (&rangesButton),
                           [safe = Component::SafePointer<SwellChordMotionEditor> (this)] (int choice)
     {
@@ -840,7 +861,7 @@ void SwellChordMotionEditor::timerCallback()
     const bool synced = proc.hostSynced.load();
     bpmSlider.setVisible (! synced);
     hostBpmDisplay.setVisible (synced);
-    bpmLabel.setText (synced ? "SYNC" : "TEMPO", dontSendNotification);
+    bpmLabel.setText (synced ? swell::tr ("SYNC", "SYNC", "SINC") : juce::String ("TEMPO"), dontSendNotification);
     bpmLabel.setColour (Label::textColourId, synced ? orange : dim);
     if (synced)
     {
@@ -849,7 +870,7 @@ void SwellChordMotionEditor::timerCallback()
         hostBpmDisplay.setText (String (bpm, whole ? 0 : 2) + " BPM", dontSendNotification);
     }
 
-    const auto playText = playButton.getToggleState() ? "STOP" : "PLAY";
+    const auto playText = playButton.getToggleState() ? swell::tr ("STOP", "STOP", "PARAR") : swell::tr ("PLAY", "LECTURE", "TOCAR");
     if (playButton.getButtonText() != playText)
         playButton.setButtonText (playText);
 
@@ -886,14 +907,15 @@ void SwellChordMotionEditor::paint (Graphics& g)
 
     g.setFont (swellFont (15.0f, true));
     g.setColour (dim);
-    g.drawText (resultVisible ? "Result" : "Chord palette", paletteTitleArea, Justification::centredLeft);
+    g.drawText (resultVisible ? swell::tr ("Result", "Résultat", "Resultado") : swell::tr ("Chord palette", "Palette d'accords", "Paleta de acordes"),
+                paletteTitleArea, Justification::centredLeft);
     g.drawText (resultVisible ? resultRoll.selection : paletteTitle,
-                paletteTitleArea.withTrimmedRight (resultVisible ? 0 : 68), Justification::centredRight);
-    g.drawText ("Chord progression", progressionTitleArea, Justification::centredLeft);
+                paletteTitleArea.withTrimmedRight (resultVisible ? 0 : 88), Justification::centredRight);
+    g.drawText (swell::tr ("Chord progression", "Progression d'accords", "Progresión de acordes"), progressionTitleArea, Justification::centredLeft);
 
     auto footer = getLocalBounds().removeFromBottom (24).reduced (22, 0);
     g.setFont (swellFont (11.5f));
-    g.drawText ("v" + String (JucePlugin_VersionString) + "   |   by @sevyondatracks", footer, Justification::centredRight);
+    g.drawText ("v" + String (JucePlugin_VersionString) + "   |   " + swell::tr ("by", "par", "por") + " @sevyondatracks", footer, Justification::centredRight);
 }
 
 void SwellChordMotionEditor::resized()
@@ -905,9 +927,9 @@ void SwellChordMotionEditor::resized()
         auto row = headerArea.withTrimmedLeft (230).reduced (0, 6);
         playButton.setBounds (row.removeFromRight (90));
         row.removeFromRight (8);
-        redoButton.setBounds (row.removeFromRight (64));
+        redoButton.setBounds (row.removeFromRight (82));
         row.removeFromRight (6);
-        undoButton.setBounds (row.removeFromRight (64));
+        undoButton.setBounds (row.removeFromRight (82));
         row.removeFromRight (18);
         bpmSlider.setBounds (row.removeFromRight (100));
         hostBpmDisplay.setBounds (bpmSlider.getBounds());
@@ -956,7 +978,7 @@ void SwellChordMotionEditor::resized()
     chordsTab.setBounds (tabs.removeFromLeft (94));
     tabs.removeFromLeft (4);
     resultTab.setBounds (tabs.removeFromLeft (94));
-    rangesButton.setBounds (tabs.removeFromRight (78));
+    rangesButton.setBounds (tabs.removeFromRight (92));
     area.removeFromTop (8);
     {
         auto keys = area.removeFromTop (40);
@@ -966,7 +988,7 @@ void SwellChordMotionEditor::resized()
 
     area.removeFromTop (12);
     paletteTitleArea = area.removeFromTop (24);
-    holdButton.setBounds (paletteTitleArea.withWidth (60).withX (paletteTitleArea.getRight() - 60));
+    holdButton.setBounds (paletteTitleArea.withWidth (80).withX (paletteTitleArea.getRight() - 80));
     area.removeFromTop (8);
     constexpr int rowHeight = 44, gap = 4;
     paletteArea = area.removeFromTop (4 * rowHeight + 3 * gap);
@@ -984,18 +1006,18 @@ void SwellChordMotionEditor::resized()
     area.removeFromTop (16);
     {
         auto row = area.removeFromTop (28);
-        progressionTitleArea = row.removeFromLeft (200);
-        midiButton.setBounds (row.removeFromRight (120));
+        progressionTitleArea = row.removeFromLeft (220);
+        midiButton.setBounds (row.removeFromRight (150));
         row.removeFromRight (10);
-        clearButton.setBounds (row.removeFromRight (70));
+        clearButton.setBounds (row.removeFromRight (84));
         row.removeFromRight (6);
-        deleteButton.setBounds (row.removeFromRight (76));
+        deleteButton.setBounds (row.removeFromRight (96));
         row.removeFromRight (6);
         longerButton.setBounds (row.removeFromRight (30));
         row.removeFromRight (4);
         shorterButton.setBounds (row.removeFromRight (30));
         row.removeFromRight (6);
-        editButton.setBounds (row.removeFromRight (64));
+        editButton.setBounds (row.removeFromRight (80));
     }
 
     area.removeFromTop (6);

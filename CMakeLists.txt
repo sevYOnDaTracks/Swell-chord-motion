@@ -4,7 +4,7 @@ cmake_minimum_required(VERSION 3.22)
 set(CMAKE_OSX_ARCHITECTURES "arm64;x86_64" CACHE STRING "")
 set(CMAKE_OSX_DEPLOYMENT_TARGET "10.13" CACHE STRING "")
 
-project(SwellChordMotion VERSION 1.4.2)
+project(SwellChordMotion VERSION 1.5.0)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -56,6 +56,10 @@ juce_add_binary_data(SwellChordMotionData SOURCES
 target_sources(SwellChordMotion PRIVATE
     Source/PluginProcessor.cpp
     Source/PluginEditor.cpp Source/Licence/SwellLicence.cpp)
+
+if(MSVC)
+    target_compile_options(SwellChordMotion PRIVATE /utf-8)
+endif()
 
 target_compile_definitions(SwellChordMotion PUBLIC
     JUCE_WEB_BROWSER=0

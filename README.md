@@ -115,4 +115,4 @@ Source/
 
 ---
 
-<p align="center"><sub>Swell-audio · Chord Motion v1.4.2 · by @sevyondatracks</sub></p>
+<p align="center"><sub>Swell-audio · Chord Motion v1.5.0 · by @sevyondatracks</sub></p>
