@@ -49,7 +49,7 @@ MidiFile exportAndRead (SwellChordMotionProcessor& proc)
 
 void checkEditedVoicings (SwellChordMotionProcessor& proc, const File& reference)
 {
-    // First chord attack in A# major, as shown on the OneMotion keyboard in Dance 1.
+    // First chord attack in A# major in Dance 1 (root position, see OctaveFollow.cpp).
     const auto expected = StringArray::fromLines (reference.loadFileAsString());
     // This older fixture used the site's other project range (G3 in C).
     choose (proc, "chordRange", 0);
@@ -158,10 +158,12 @@ void checkReferenceRanges (const File& reference)
         ++modesChecked;
     }
     check (modesChecked == 49, "Missing reference mode grids: " + String (modesChecked));
-    // Independent keyboard captures in every key spelling, including the low bass boundary.
+    // Major triads in every key spelling, including the low bass boundary. Since chords follow
+    // their degree (root position, rising from the tonic), these no longer copy OneMotion's
+    // inversions, which folded degrees VI and VII back under the tonic.
     const auto major = StringArray::fromTokens (
-        "147ef98f a2fdc472 4934a5eb 3bb88e89 4598d97c b4e99d09 cff56e74 b0427828 "
-        "1ff1f16a b5226c30 2647b37b 31f84baf a2fdc472 3bb88e89 cff56e74 1ff1f16a 2647b37b", " ", "");
+        "88937a88 b6f9c0e3 c27a4614 ebc6a2c5 378a5f18 b643c1ea 957f5eef d33161c8 "
+        "415ea68c b21abccf 50891d06 88a2c9b3 b6f9c0e3 ebc6a2c5 957f5eef 415ea68c 50891d06", " ", "");
     for (int key = 0; key < keyNames.size(); ++key)
     {
         StringArray cells;
@@ -181,7 +183,7 @@ void checkBMajorPreviewAndFile()
     choose (proc, "key", 6);
     choose (proc, "style", styleNames().indexOf ("Once"));
     const auto chord = *paletteChord (6, 0, 3, 1);
-    const std::vector<int> reference {35, 59, 63, 66};
+    const std::vector<int> reference {35, 54, 59, 63};   // B1 | F#3 B3 D#4
     proc.clearProgression();
     proc.insertChord (chord, -1);
     auto file = exportAndRead (proc);
@@ -249,18 +251,19 @@ void checkRangeRestore()
 
 int main (int argc, char** argv)
 {
+    swell::Licence::unlockForTesting(); // rendu hors ligne, sans fichier de licence
     ScopedJuceInitialiser_GUI gui;
     try
     {
         check (argc == 3, "Expected reference chord and range fixtures");
         checkBMajorPreviewAndFile();
         checkRangeRestore();
-        checkReferenceRanges (File (argv[2]));
+        checkReferenceRanges (File (String::fromUTF8 (argv[2])));
         checkPalette();
         SwellChordMotionProcessor proc;
         checkDynamics (proc);
         choose (proc, "velocity", defaultVelocity);
-        checkEditedVoicings (proc, File (argv[1]));
+        checkEditedVoicings (proc, File (String::fromUTF8 (argv[1])));
     }
     catch (const std::exception& e)
     {

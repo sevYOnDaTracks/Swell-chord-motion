@@ -3,6 +3,7 @@
 #include <juce_audio_utils/juce_audio_utils.h>
 #include "PluginProcessor.h"
 #include "SwellLookAndFeel.h"
+#include "SwellLang.h"
 
 // Plays a chord in the current style while the mouse is held
 class ChordPreview
@@ -156,7 +157,8 @@ private:
     SwellChordMotionProcessor& proc;
     SwellLookAndFeel lnf;
 
-    juce::TextButton playButton { "PLAY" }, undoButton { "UNDO" }, redoButton { "REDO" };
+    juce::TextButton playButton { swell::tr ("PLAY", "LECTURE", "TOCAR") }, undoButton { swell::tr ("UNDO", "ANNULER", "DESHACER") },
+                     redoButton { swell::tr ("REDO", "REFAIRE", "REHACER") };
     juce::Slider volSlider, bpmSlider, velocitySlider;
     juce::ComboBox instrBox, styleBox, keyBox, scaleBox, effectBox;
     juce::Label volLabel, instrLabel, styleLabel, scaleLabel, effectLabel, bpmLabel, velocityLabel;
@@ -165,7 +167,7 @@ private:
     // Arpeggio (replaces the chord part of the style, the style keeps its bass)
     juce::ComboBox arpBox, arpStepBox;
     juce::Label arpLabel, arpStepLabel;
-    juce::TextButton arpMirrorButton { "MIRROR" };
+    juce::TextButton arpMirrorButton { swell::tr ("MIRROR", "MIROIR", "ESPEJO") };
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> arpMirrorAttachment;
 
     // Takes the key found by Swell Key (see SwellLink.h)
@@ -175,14 +177,16 @@ private:
 
     ChordKeyboard keyboard;
 
-    juce::TextButton chordsTab { "Chords" }, resultTab { "Result" }, holdButton { "Hold" }, rangesButton { "Ranges" };
+    juce::TextButton chordsTab { swell::tr ("Chords", "Accords", "Acordes") }, resultTab { swell::tr ("Result", "Résultat", "Resultado") },
+                     holdButton { swell::tr ("Hold", "Tenir", "Mantener") }, rangesButton { swell::tr ("Ranges", "Registres", "Registros") };
     juce::String paletteTitle;
     void showResult (bool);
     bool resultVisible = false;
     ResultRoll resultRoll;
     std::vector<std::unique_ptr<PaletteCell>> cells;   // 4 rows x 7 degrees
 
-    juce::TextButton editButton { "Edit" }, shorterButton { "-" }, longerButton { "+" }, deleteButton { "DELETE" }, clearButton { "CLEAR" };
+    juce::TextButton editButton { swell::tr ("Edit", "Modifier", "Editar") }, shorterButton { "-" }, longerButton { "+" },
+                     deleteButton { swell::tr ("DELETE", "SUPPRIMER", "BORRAR") }, clearButton { swell::tr ("CLEAR", "EFFACER", "LIMPIAR") };
     ProgressionLane lane;
     MidiDragButton midiButton;
 

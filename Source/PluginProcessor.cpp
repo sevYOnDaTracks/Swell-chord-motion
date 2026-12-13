@@ -1,5 +1,6 @@
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
+#include "DisplayNames.h"
 
 using namespace juce;
 
@@ -71,20 +72,20 @@ AudioProcessorValueTreeState::ParameterLayout SwellChordMotionProcessor::createL
     };
 
     layout.add (std::make_unique<AudioParameterInt> (ParameterID { "vol", 1 }, "Vol", 0, 100, 80));
-    choice ("instr", "Instr", Instruments::names, Instruments::piano);
-    choice ("style", "Style", ChordEngine::styleNames(), ChordEngine::styleNames().indexOf ("Dance 1"));
-    choice ("arp", "Arpeggio", ChordEngine::arpNames(), 0);
-    choice ("arpStep", "Arp step", ChordEngine::arpStepNames, 1);
-    layout.add (std::make_unique<AudioParameterBool> (ParameterID { "arpMirror", 1 }, "Arp mirror", false));
-    choice ("key", "Key", ChordEngine::keyNames, 0);
-    choice ("scale", "Scale", ChordEngine::scaleNames, 0);
-    choice ("effect", "Effect", Instruments::effectNames, 1);
+    choice ("instr", swell::tr ("Instrument", "Instrument", "Instrumento"), DisplayNames::instrumentNames(), Instruments::piano);
+    choice ("style", swell::tr ("Style", "Style", "Estilo"), DisplayNames::styleNames(), ChordEngine::styleNames().indexOf ("Dance 1"));
+    choice ("arp", swell::tr ("Arpeggio", "Arpège", "Arpegio"), DisplayNames::arpNames(), 0);
+    choice ("arpStep", swell::tr ("Arp step", "Pas d'arpège", "Paso de arpegio"), ChordEngine::arpStepNames, 1);
+    layout.add (std::make_unique<AudioParameterBool> (ParameterID { "arpMirror", 1 }, swell::tr ("Arp mirror", "Arpège miroir", "Arpegio espejo"), false));
+    choice ("key", swell::tr ("Key", "Tonalité", "Tonalidad"), ChordEngine::keyNames, 0);
+    choice ("scale", swell::tr ("Scale", "Gamme", "Escala"), DisplayNames::scaleNames(), 0);
+    choice ("effect", swell::tr ("Effect", "Effet", "Efecto"), DisplayNames::effectNames(), 1);
     layout.add (std::make_unique<AudioParameterFloat> (ParameterID { "bpm", 1 }, "Tempo", NormalisableRange<float> { 40.0f, 240.0f, 1.0f }, 100.0f,
                     AudioParameterFloatAttributes().withStringFromValueFunction ([] (float v, int) { return String (roundToInt (v)) + " BPM"; })));
-    layout.add (std::make_unique<AudioParameterBool> (ParameterID { "play", 1 }, "Play", false));
-    layout.add (std::make_unique<AudioParameterInt> (ParameterID { "velocity", 2 }, "Velocity", 1, 127, ChordEngine::defaultVelocity));
-    layout.add (std::make_unique<AudioParameterInt> (ParameterID { "chordRange", 3 }, "Chord range shift", -12, 12, ChordEngine::referenceRangeShift));
-    layout.add (std::make_unique<AudioParameterInt> (ParameterID { "bassRange", 3 }, "Bass range shift", -12, 12, ChordEngine::referenceRangeShift));
+    layout.add (std::make_unique<AudioParameterBool> (ParameterID { "play", 1 }, swell::tr ("Play", "Lecture", "Reproducir"), false));
+    layout.add (std::make_unique<AudioParameterInt> (ParameterID { "velocity", 2 }, swell::tr ("Velocity", "Vélocité", "Velocidad"), 1, 127, ChordEngine::defaultVelocity));
+    layout.add (std::make_unique<AudioParameterInt> (ParameterID { "chordRange", 3 }, swell::tr ("Chord range shift", "Décalage du registre des accords", "Desplazamiento del registro de acordes"), -12, 12, ChordEngine::referenceRangeShift));
+    layout.add (std::make_unique<AudioParameterInt> (ParameterID { "bassRange", 3 }, swell::tr ("Bass range shift", "Décalage du registre de basse", "Desplazamiento del registro de bajo"), -12, 12, ChordEngine::referenceRangeShift));
     return layout;
 }
 
@@ -300,7 +301,7 @@ void SwellChordMotionProcessor::flushNotes (MidiBuffer& buffer, int sample)
 }
 
 void SwellChordMotionProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer& midi)
-{
+{ if (! licence->isUnlocked()) { buffer.clear(); return; } 
     ScopedNoDenormals noDenormals;
     const int numSamples = buffer.getNumSamples();
     buffer.clear();
@@ -573,7 +574,7 @@ void SwellChordMotionProcessor::setStateInformation (const void* data, int sizeI
 
 AudioProcessorEditor* SwellChordMotionProcessor::createEditor()
 {
-    return new SwellChordMotionEditor (*this);
+    return swell::LicenceGuard::attach (new SwellChordMotionEditor (*this));
 }
 
 AudioProcessor* JUCE_CALLTYPE createPluginFilter()

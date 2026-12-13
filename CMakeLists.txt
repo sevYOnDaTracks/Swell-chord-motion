@@ -4,7 +4,7 @@ cmake_minimum_required(VERSION 3.22)
 set(CMAKE_OSX_ARCHITECTURES "arm64;x86_64" CACHE STRING "")
 set(CMAKE_OSX_DEPLOYMENT_TARGET "10.13" CACHE STRING "")
 
-project(SwellChordMotion VERSION 1.4.2)
+project(SwellChordMotion VERSION 1.5.0)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -19,6 +19,13 @@ FetchContent_Declare(JUCE
     GIT_TAG 8.0.4
     GIT_SHALLOW TRUE)
 FetchContent_MakeAvailable(JUCE)
+# Monocypher (BSD-2 / CC0) : vérification Ed25519 des fichiers de licence.
+# Pas de CMakeLists chez Monocypher : SOURCE_SUBDIR inexistant = télécharger seulement, la cible est déclarée ici.
+FetchContent_Declare(monocypher GIT_REPOSITORY https://github.com/LoupVaillant/Monocypher.git GIT_TAG 4.0.3 GIT_SHALLOW TRUE SOURCE_SUBDIR none)
+FetchContent_MakeAvailable(monocypher)
+add_library(monocypher STATIC "${monocypher_SOURCE_DIR}/src/monocypher.c" "${monocypher_SOURCE_DIR}/src/optional/monocypher-ed25519.c")
+target_include_directories(monocypher PUBLIC "${monocypher_SOURCE_DIR}/src" "${monocypher_SOURCE_DIR}/src/optional")
+set_target_properties(monocypher PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
 set(SWELL_FORMATS Standalone VST3)
 option(SWELL_COPY_AFTER_BUILD "Install built plug-ins in the user plug-in folders" ${APPLE})
@@ -48,7 +55,11 @@ juce_add_binary_data(SwellChordMotionData SOURCES
 
 target_sources(SwellChordMotion PRIVATE
     Source/PluginProcessor.cpp
-    Source/PluginEditor.cpp)
+    Source/PluginEditor.cpp Source/Licence/SwellLicence.cpp)
+
+if(MSVC)
+    target_compile_options(SwellChordMotion PRIVATE /utf-8)
+endif()
 
 target_compile_definitions(SwellChordMotion PUBLIC
     JUCE_WEB_BROWSER=0
@@ -56,7 +67,7 @@ target_compile_definitions(SwellChordMotion PUBLIC
     JUCE_VST3_CAN_REPLACE_VST2=0)
 
 target_link_libraries(SwellChordMotion
-    PRIVATE
+    PRIVATE monocypher juce::juce_cryptography
         SwellChordMotionData
         juce::juce_audio_utils
     PUBLIC
@@ -76,4 +87,13 @@ if(SWELL_BUILD_TESTS)
     add_test(NAME ChordParity COMMAND SwellChordParity
         "${CMAKE_CURRENT_SOURCE_DIR}/Tests/ReferenceVoicings.txt"
         "${CMAKE_CURRENT_SOURCE_DIR}/Tests/OnceRanges.txt")
+
+    # Chord and bass heights must follow the degree: no octave folds, no drift
+    add_executable(SwellOctaveFollow Tests/OctaveFollow.cpp)
+    target_link_libraries(SwellOctaveFollow PRIVATE SwellChordMotion)
+    target_include_directories(SwellOctaveFollow PRIVATE Source
+        $<TARGET_PROPERTY:SwellChordMotion,INCLUDE_DIRECTORIES>)
+    target_compile_definitions(SwellOctaveFollow PRIVATE
+        $<TARGET_PROPERTY:SwellChordMotion,COMPILE_DEFINITIONS>)
+    add_test(NAME OctaveFollow COMMAND SwellOctaveFollow)
 endif()
