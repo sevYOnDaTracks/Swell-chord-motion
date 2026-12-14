@@ -2,9 +2,9 @@ cmake_minimum_required(VERSION 3.22)
 
 # Mac: build universal binaries (Apple Silicon + Intel). Must be set before project().
 set(CMAKE_OSX_ARCHITECTURES "arm64;x86_64" CACHE STRING "")
-set(CMAKE_OSX_DEPLOYMENT_TARGET "10.13" CACHE STRING "")
+set(CMAKE_OSX_DEPLOYMENT_TARGET "11.0" CACHE STRING "")
 
-project(SwellChordMotion VERSION 1.5.0)
+project(SwellChordMotion VERSION 1.5.1)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -96,4 +96,13 @@ if(SWELL_BUILD_TESTS)
     target_compile_definitions(SwellOctaveFollow PRIVATE
         $<TARGET_PROPERTY:SwellChordMotion,COMPILE_DEFINITIONS>)
     add_test(NAME OctaveFollow COMMAND SwellOctaveFollow)
+
+    # Follow DAW, no hanging MIDI notes after an audio restart, chord shown while playing
+    add_executable(SwellHostTransport Tests/HostTransport.cpp)
+    target_link_libraries(SwellHostTransport PRIVATE SwellChordMotion)
+    target_include_directories(SwellHostTransport PRIVATE Source
+        $<TARGET_PROPERTY:SwellChordMotion,INCLUDE_DIRECTORIES>)
+    target_compile_definitions(SwellHostTransport PRIVATE
+        $<TARGET_PROPERTY:SwellChordMotion,COMPILE_DEFINITIONS>)
+    add_test(NAME HostTransport COMMAND SwellHostTransport)
 endif()

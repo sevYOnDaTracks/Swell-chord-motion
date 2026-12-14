@@ -1134,11 +1134,9 @@ public:
     void collect (double start, double end, const Progression& prog, const Voicing& voicing, int style, const ArpSettings& arp,
                   std::vector<NoteEvent>& out)
     {
+        // Called on the audio thread: nothing is allocated here unless the progression, the voicing,
+        // the style or the arpeggio changed (a new render then takes well under a millisecond)
         out.clear();
-        const double loop = loopLength (prog, style);
-        if (loop <= 0.0)
-            return;
-
         if (! (prog == cachedProg) || voicing != cachedVoicing
             || style != cachedStyle || arp != cachedArp || ! valid)
         {
@@ -1146,9 +1144,14 @@ public:
             cachedVoicing = voicing;
             cachedStyle = style;
             cachedArp = arp;
+            bounds = chordBoundaries (prog, style);
             events = renderProgression (prog, voicing, style, arp);
             valid = true;
         }
+
+        const double loop = bounds.back();
+        if (loop <= 0.0)
+            return;
 
         const auto firstCycle = (long long) std::floor (start / loop);
         const auto lastCycle = (long long) std::floor (end / loop);
@@ -1170,7 +1173,24 @@ public:
 
     void invalidate() { valid = false; }
 
+    // Index of the chord playing at a given time, from the last collect() (-1 when empty).
+    // Same result as chordAtTime(), without allocating.
+    int chordAt (double time) const
+    {
+        const double loop = bounds.back();
+        if (! valid || cachedProg.empty() || loop <= 0.0)
+            return -1;
+        double pos = std::fmod (time, loop);
+        if (pos < 0.0)
+            pos += loop;
+        for (size_t i = 0; i < cachedProg.size(); ++i)
+            if (pos < bounds[i + 1])
+                return (int) i;
+        return (int) cachedProg.size() - 1;
+    }
+
 private:
+    std::vector<double> bounds { 0.0 };
     Progression cachedProg;
     Voicing cachedVoicing;
     int cachedStyle = -1;
