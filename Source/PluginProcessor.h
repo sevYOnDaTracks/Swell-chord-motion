@@ -90,6 +90,8 @@ private:
     void emit (juce::MidiBuffer&, const ChordEngine::NoteEvent&, int sample);
     void noteOff (juce::MidiBuffer&, int channel, int note, int sample);
     void flushNotes (juce::MidiBuffer&, int sample);
+    bool hasHangingNotes() const;
+    bool flushPending = false;
 
     std::atomic<float> *volumeParam, *instrumentParam, *styleParam, *bpmParam, *playParam, *effectParam;
 
@@ -124,6 +126,7 @@ private:
     int lastStyle = -1;
     ChordEngine::ArpSettings lastArp { -1, -1, false };
     ChordEngine::Voicing lastVoicing { -1, -1 };
+    std::atomic<float>* followHostParam = nullptr;
     std::atomic<float> *keyParam, *scaleParam, *velocityParam, *chordRangeParam, *bassRangeParam, *arpParam, *arpStepParam, *arpMirrorParam;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (SwellChordMotionProcessor)

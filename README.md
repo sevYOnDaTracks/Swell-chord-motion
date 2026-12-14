@@ -29,7 +29,7 @@ Le fonctionnement s'inspire du [Chord Player de OneMotion](https://www.onemotion
 | **Accords et registre** | Les accords, leurs altérations et les cases vides suivent la palette OneMotion. Les plages de notes suivent la tonalité. Chaque accord est joué autour de sa fondamentale, la quinte en dessous (en Do : Am = Mi–La–Do, G = Ré–Sol–Si, F = Do–Fa–La), et sa hauteur suit son degré : de la tonique (I) au VII, accords et basse montent toujours, dans toutes les gammes, et un accord sonne à la même hauteur à chaque fois qu’il revient. Avec **Once**, le réglage initial reprend le projet de référence : en Fa♯ majeur, l’accord **B** joue **Fa♯3–Si3–Ré♯4** sur une basse **Si1**. **Ranges** permet de choisir séparément le début de la plage des accords ou de la basse et de revenir au réglage de référence. **Edit** donne accès à 82 types d’accords, dont add9, mmaj7 et 13#11 |
 | **Instruments intégrés** | Piano, E-Piano, Organ, Pad, Pluck, Strings + reverb (Room, Hall, Church) |
 | **MIDI Out** | Pilote tes propres VST avec la progression |
-| **Synchro DAW** | Suit le tempo et la lecture de ton DAW |
+| **Synchro DAW** | Suit le tempo et la lecture de ton DAW. **FOLLOW DAW** éteint, la progression ne joue qu'avec **PLAY**, toujours au tempo du DAW |
 | **DRAG MIDI** | Exporte la progression en MIDI avec la vélocité de chaque note. **VEL** règle la force des attaques de 1 à 127 pour la lecture et le fichier. **Result** affiche les notes, en ambre pour les accords et en bleu pour la basse |
 | **SWELL KEY** | Un clic règle KEY et SCALE sur la gamme trouvée par le plugin Swell Key |
 
@@ -115,4 +115,4 @@ Source/
 
 ---
 
-<p align="center"><sub>Swell-audio · Chord Motion v1.5.0 · by @sevyondatracks</sub></p>
+<p align="center"><sub>Swell-audio · Chord Motion v1.5.1 · by @sevyondatracks</sub></p>

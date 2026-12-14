@@ -611,6 +611,16 @@ SwellChordMotionEditor::SwellChordMotionEditor (SwellChordMotionProcessor& p)
     addAndMakeVisible (arpMirrorButton);
     arpMirrorAttachment = std::make_unique<AudioProcessorValueTreeState::ButtonAttachment> (proc.apvts, "arpMirror", arpMirrorButton);
 
+    followHostButton.setClickingTogglesState (true);
+    followHostButton.setTooltip (swell::tr ("On: the progression plays when the DAW plays. Off: it plays only with PLAY, at the DAW tempo",
+                                            "Allumé : la progression joue quand le DAW joue. Éteint : elle joue seulement avec PLAY, au tempo du DAW",
+                                            "Encendido: la progresión suena cuando el DAW reproduce. Apagado: solo suena con PLAY, al tempo del DAW"));
+    if (proc.wrapperType == AudioProcessor::wrapperType_Standalone)
+        addChildComponent (followHostButton);
+    else
+        addAndMakeVisible (followHostButton);
+    followHostAttachment = std::make_unique<AudioProcessorValueTreeState::ButtonAttachment> (proc.apvts, "followHost", followHostButton);
+
     rangesButton.onClick = [this] { showRanges(); };
     rangesButton.setTooltip (swell::tr ("Set the starting notes of the bass and chord ranges", "Règle les notes de départ des registres de basse et d'accords", "Ajusta las notas iniciales de los registros de bajo y de acordes"));
     for (auto* button : { &chordsTab, &resultTab, &holdButton, &rangesButton })
@@ -969,6 +979,8 @@ void SwellChordMotionEditor::resized()
         arpStepBox.setBounds (row.removeFromLeft (80));
         row.removeFromLeft (14);
         arpMirrorButton.setBounds (row.removeFromLeft (90));
+        row.removeFromLeft (8);
+        followHostButton.setBounds (row.removeFromLeft (110));
         velocitySlider.setBounds (row.removeFromRight (96));
         velocityLabel.setBounds (row.removeFromRight (44).withTrimmedRight (8));
     }

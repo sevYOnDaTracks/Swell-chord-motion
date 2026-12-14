@@ -156,6 +156,7 @@ private:
 
     SwellChordMotionProcessor& proc;
     SwellLookAndFeel lnf;
+    juce::TooltipWindow tooltipWindow { this, 600 };   // without it, setTooltip() shows nothing
 
     juce::TextButton playButton { swell::tr ("PLAY", "LECTURE", "TOCAR") }, undoButton { swell::tr ("UNDO", "ANNULER", "DESHACER") },
                      redoButton { swell::tr ("REDO", "REFAIRE", "REHACER") };
@@ -169,6 +170,10 @@ private:
     juce::Label arpLabel, arpStepLabel;
     juce::TextButton arpMirrorButton { swell::tr ("MIRROR", "MIROIR", "ESPEJO") };
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> arpMirrorAttachment;
+
+    // Plays along with the DAW transport, or only with PLAY (plug-in only, hidden in the Standalone)
+    juce::TextButton followHostButton { swell::tr ("FOLLOW DAW", "SUIVRE DAW", "SEGUIR DAW") };
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> followHostAttachment;
 
     // Takes the key found by Swell Key (see SwellLink.h)
     juce::TextButton swellKeyButton { "SWELL KEY" };

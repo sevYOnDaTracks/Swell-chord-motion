@@ -46,6 +46,7 @@ SwellChordMotionProcessor::SwellChordMotionProcessor()
     arpParam        = apvts.getRawParameterValue ("arp");
     arpStepParam    = apvts.getRawParameterValue ("arpStep");
     arpMirrorParam  = apvts.getRawParameterValue ("arpMirror");
+    followHostParam = apvts.getRawParameterValue ("followHost");
 
     for (int i = 0; i < 16; ++i)
         synth.addVoice (new SwellVoice (instrumentParam, synth.channelState));
@@ -83,6 +84,8 @@ AudioProcessorValueTreeState::ParameterLayout SwellChordMotionProcessor::createL
     layout.add (std::make_unique<AudioParameterFloat> (ParameterID { "bpm", 1 }, "Tempo", NormalisableRange<float> { 40.0f, 240.0f, 1.0f }, 100.0f,
                     AudioParameterFloatAttributes().withStringFromValueFunction ([] (float v, int) { return String (roundToInt (v)) + " BPM"; })));
     layout.add (std::make_unique<AudioParameterBool> (ParameterID { "play", 1 }, swell::tr ("Play", "Lecture", "Reproducir"), false));
+    // On: plays along with the DAW transport. Off: plays only with PLAY (still at the DAW tempo).
+    layout.add (std::make_unique<AudioParameterBool> (ParameterID { "followHost", 4 }, swell::tr ("Follow DAW", "Suivre le DAW", "Seguir el DAW"), true));
     layout.add (std::make_unique<AudioParameterInt> (ParameterID { "velocity", 2 }, swell::tr ("Velocity", "Vélocité", "Velocidad"), 1, 127, ChordEngine::defaultVelocity));
     layout.add (std::make_unique<AudioParameterInt> (ParameterID { "chordRange", 3 }, swell::tr ("Chord range shift", "Décalage du registre des accords", "Desplazamiento del registro de acordes"), -12, 12, ChordEngine::referenceRangeShift));
     layout.add (std::make_unique<AudioParameterInt> (ParameterID { "bassRange", 3 }, swell::tr ("Bass range shift", "Décalage du registre de basse", "Desplazamiento del registro de bajo"), -12, 12, ChordEngine::referenceRangeShift));
@@ -234,8 +237,9 @@ void SwellChordMotionProcessor::prepareToPlay (double sampleRate, int)
     reverb.reset();
     gain.reset (sampleRate, 0.05);
     generated.ensureSize (4096);
-    for (auto& counts : noteCounts)
-        counts.fill (0);
+    // Keep the note counts: the next block sends their note-offs. Clearing them here would leave
+    // the notes of the MIDI out hanging when the host restarts the audio (new sample rate or buffer size).
+    flushPending = true;
     keyboardState.reset();
     wasPlaying = internalRunning = false;
 }
@@ -280,6 +284,15 @@ void SwellChordMotionProcessor::noteOff (MidiBuffer& buffer, int channel, int no
         buffer.addEvent (MidiMessage::noteOff (channel, note), sample);
 }
 
+bool SwellChordMotionProcessor::hasHangingNotes() const
+{
+    for (const auto& counts : noteCounts)
+        for (int n : counts)
+            if (n > 0)
+                return true;
+    return false;
+}
+
 void SwellChordMotionProcessor::flushNotes (MidiBuffer& buffer, int sample)
 {
     for (int channel = 1; channel <= 2; ++channel)
@@ -301,7 +314,7 @@ void SwellChordMotionProcessor::flushNotes (MidiBuffer& buffer, int sample)
 }
 
 void SwellChordMotionProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer& midi)
-{ if (! licence->isUnlocked()) { buffer.clear(); return; } 
+{
     ScopedNoDenormals noDenormals;
     const int numSamples = buffer.getNumSamples();
     buffer.clear();
@@ -309,6 +322,23 @@ void SwellChordMotionProcessor::processBlock (AudioBuffer<float>& buffer, MidiBu
 
     if (numSamples == 0)
         return;
+
+    if (flushPending || ! licence->isUnlocked())
+    {
+        // Notes still held in the MIDI out get their note-off (restarted audio, or a licence that
+        // ends while playing), then silence until the licence is active
+        if (hasHangingNotes())
+            flushNotes (generated, 0);
+        flushPending = false;
+
+        if (! licence->isUnlocked())
+        {
+            midi.addEvents (generated, 0, numSamples, 0);
+            wasPlaying = internalRunning = false;
+            currentChord = -1;
+            return;
+        }
+    }
 
     const auto voicing = getVoicing();
     const int tonic = ChordEngine::keyPitch (voicing.key);
@@ -365,7 +395,7 @@ void SwellChordMotionProcessor::processBlock (AudioBuffer<float>& buffer, MidiBu
                     inHost = true;
                 }
 
-                if (pos->getIsPlaying())
+                if (followHostParam->load() > 0.5f && pos->getIsPlaying())
                 {
                     if (auto ppq = pos->getPpqPosition())
                     {
@@ -427,7 +457,7 @@ void SwellChordMotionProcessor::processBlock (AudioBuffer<float>& buffer, MidiBu
         if (! hostPlaying)
             internalPpq = endPpq;
 
-        currentChord = ChordEngine::chordAtTime (audioProgression, style, startPpq);
+        currentChord = audioRenderer.chordAt (startPpq);
     }
     else
     {
@@ -559,11 +589,13 @@ void SwellChordMotionProcessor::setStateInformation (const void* data, int sizeI
         if (xml->hasTagName (apvts.state.getType()))
         {
             auto state = ValueTree::fromXml (*xml);
-            // A 1.4.0 project has no stored ranges. Always use the reference defaults
-            // when opening it, even if the previously loaded project had custom ranges.
-            for (const auto* id : { "chordRange", "bassRange" })
+            // Older projects miss later parameters. Always use their defaults when opening one, even
+            // if the project loaded before had other values: ranges (1.4.0 projects) and Follow DAW (before 1.5.1).
+            for (const auto& [id, value] : { std::pair<const char*, int> { "chordRange", ChordEngine::referenceRangeShift },
+                                             std::pair<const char*, int> { "bassRange", ChordEngine::referenceRangeShift },
+                                             std::pair<const char*, int> { "followHost", 1 } })
                 if (! state.getChildWithProperty ("id", id).isValid())
-                    state.appendChild (ValueTree ("PARAM", {{ "id", id }, { "value", ChordEngine::referenceRangeShift }}), nullptr);
+                    state.appendChild (ValueTree ("PARAM", {{ "id", id }, { "value", value }}), nullptr);
             apvts.replaceState (state);
             ensureProgression();
             undoManager.clearUndoHistory();

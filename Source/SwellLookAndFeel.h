@@ -64,6 +64,9 @@ public:
         setColour (juce::Slider::trackColourId, orange.withAlpha (0.85f));
         setColour (juce::Slider::thumbColourId, orange);
         setColour (juce::Label::textColourId, dim);
+        setColour (juce::TooltipWindow::backgroundColourId, panelLight);
+        setColour (juce::TooltipWindow::textColourId, text);
+        setColour (juce::TooltipWindow::outlineColourId, border);
     }
 
     void drawRotarySlider (juce::Graphics& g, int x, int y, int width, int height, float pos,
