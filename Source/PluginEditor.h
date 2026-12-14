@@ -26,7 +26,7 @@ class PaletteCell : public juce::Component
 public:
     PaletteCell (SwellChordMotionProcessor& p, bool isTriadRow) : preview (p), bold (isTriadRow) {}
 
-    void setChord (std::optional<ChordEngine::ChordItem>, const juce::String& name);
+    void setChord (std::optional<ChordEngine::ChordItem>, const juce::String& name, const juce::String& degree = {});
     std::function<void (const ChordEngine::ChordItem&)> onAdd;
 
     void paint (juce::Graphics&) override;
@@ -40,7 +40,7 @@ public:
 private:
     ChordPreview preview;
     std::optional<ChordEngine::ChordItem> chord;
-    juce::String name;
+    juce::String name, degree;
 public:
     void release();
     std::function<void (PaletteCell*)> onPress;
@@ -65,6 +65,7 @@ public:
     void mouseDown (const juce::MouseEvent&) override;
     void mouseUp (const juce::MouseEvent&) override;
     void mouseDrag (const juce::MouseEvent&) override;
+    bool keyPressed (const juce::KeyPress&) override;   // Cmd+Z, Cmd+Shift+Z, Delete, Cmd+D, arrows
 
     bool isInterestedInDragSource (const SourceDetails&) override;
     void itemDragMove (const SourceDetails&) override;
@@ -144,7 +145,28 @@ public:
     void paint (juce::Graphics&) override;
     void resized() override;
 
+    // A chord dragged out of the window (palette or progression) drops as a MIDI file in the DAW
+    bool shouldDropFilesWhenDraggedExternally (const juce::DragAndDropTarget::SourceDetails&,
+                                               juce::StringArray& files, bool& canMoveFiles) override;
+
+    // Everything is laid out at this size, then scaled to the window (resizable, same proportions)
+    static constexpr int baseWidth = 1000, baseHeight = 610;
+
 private:
+    struct ScaledContent : public juce::Component
+    {
+        std::function<void (juce::Graphics&)> painter;
+        void paint (juce::Graphics& g) override { if (painter) painter (g); }
+    };
+    ScaledContent content;
+    bool sizeRestored = false;
+    void layoutContent();
+    void paintContent (juce::Graphics&);
+
+    void showPresets();
+    void askPresetName();
+    void showDragContent();
+
     void timerCallback() override;
     void refreshPalette();
     void updateEditButtons();
@@ -184,6 +206,13 @@ private:
 
     juce::TextButton chordsTab { swell::tr ("Chords", "Accords", "Acordes") }, resultTab { swell::tr ("Result", "Résultat", "Resultado") },
                      holdButton { swell::tr ("Hold", "Tenir", "Mantener") }, rangesButton { swell::tr ("Ranges", "Registres", "Registros") };
+
+    // PRESETS menu, VOICING, HUMAN and STRUM, and what DRAG MIDI drops
+    juce::TextButton presetsButton { juce::String ("PRESETS ") + juce::String::fromUTF8 ("\xe2\x96\xbe") },
+                     dragContentButton { juce::String::fromUTF8 ("\xe2\x96\xbe") };
+    juce::ComboBox voicingBox;
+    juce::Slider humanizeSlider, strumSlider;
+    juce::Label voicingLabel, humanizeLabel, strumLabel;
     juce::String paletteTitle;
     void showResult (bool);
     bool resultVisible = false;

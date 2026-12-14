@@ -527,16 +527,26 @@ inline const std::vector<juce::String>& arpLists()
         "1 2", ". 1 2", "1 2 3", "1 3 2", ". 1 2 1", ". 1 2 3",
         "1 2 3 2", "1 2 3 4", "1 2 4 3", "1 3 2 3", "1 3 2 4", "1 4 3 2", "2 1 2 3",
         "1 2 3 4 3 2", "1 2 3 1 2 4", "1 2 3 2 3 2", "1 3 2 3 4 3", "2 1 2 3 4 3", "1 3 2 3 4 3 2 3",
-        "13 2", "23 1"
+        "13 2", "23 1",
+        // Guitar picking, best with the Guitar voicing: 1 = low string, 6 = high E (appended: indices stay)
+        "1 3 4 5 6 5 4 3", "1 2 3 4 5 6", "1 4 5 6 4 5", "1 5 4 5 2 5 4 5", "16 4 5 4", "1 3 5 6 5 3", "6 5 4 3 2 1"
     };
     return list;
 }
+
+// The guitar picking patterns start here in arpLists()
+constexpr int firstGuitarArp = 21;
 
 inline juce::StringArray arpNames()
 {
     juce::StringArray names { "Off (style)" };
     for (const auto& l : arpLists())
     {
+        if (names.size() > firstGuitarArp)
+        {
+            names.add ("Guitar " + l.replace (" ", "-"));
+            continue;
+        }
         const bool split = l.containsChar ('1') && juce::StringArray::fromTokens (l, " ", {})[0].length() > 1;
         names.add ((split ? "Split " : "Arp ") + l.replace (".", "x").replace (" ", "-"));
     }
@@ -684,6 +694,209 @@ inline std::vector<int> bassStack (const ChordItem& c, int start, int key)
 inline std::vector<int> chordNotes (const ChordItem& c, const Voicing& v) { return chordStack (c, v, 4, chordTarget); }
 
 //==============================================================================
+// VOICING menu and per-chord inversion / octave. The default (Close, no inversion, no octave) keeps
+// the reference voicing above untouched.
+namespace detail
+{
+// Notes of the chord core sounded together, then the same notes an octave up, and so on: patterns
+// that reach past the core go up an octave, like the reference stacks.
+inline std::vector<int> extendCore (const std::vector<int>& core, size_t total = 17)
+{
+    std::vector<int> out (core);
+    for (size_t i = 0; ! core.empty() && out.size() < total; ++i)
+        out.push_back (core[i % core.size()] + 12 * (int) (1 + i / core.size()));
+    return out;
+}
+
+// The tones a whole-chord hit plays in the reference stack: until a pitch class repeats, or numNotes
+inline std::vector<int> coreOf (const std::vector<int>& stack, int numNotes)
+{
+    std::vector<int> core;
+    int seen = 0;
+    for (int n : stack)
+    {
+        const int bit = 1 << (((n % 12) + 12) % 12);
+        if (numNotes != 0 ? (int) core.size() >= numNotes : (seen & bit) != 0)
+            break;
+        seen |= bit;
+        core.push_back (n);
+    }
+    return core;
+}
+
+// The lowest note goes up an octave, 'times' times
+inline std::vector<int> invert (std::vector<int> core, int times)
+{
+    std::sort (core.begin(), core.end());
+    for (int k = 0; k < times && ! core.empty(); ++k)
+    {
+        const int low = core.front();
+        core.erase (core.begin());
+        core.push_back (low + 12);
+        std::sort (core.begin(), core.end());
+    }
+    return core;
+}
+
+// Open (spread) voicing: drop 2 with four notes or more, the middle note up an octave with three
+inline std::vector<int> openUp (std::vector<int> core)
+{
+    std::sort (core.begin(), core.end());
+    if (core.size() >= 4)
+        core[core.size() - 2] -= 12;
+    else if (core.size() == 3)
+        core[1] += 12;
+    std::sort (core.begin(), core.end());
+    return core;
+}
+
+// How far two voicings are from each other: every note to the nearest note of the other chord
+inline int distance (const std::vector<int>& a, const std::vector<int>& b)
+{
+    auto oneWay = [] (const std::vector<int>& from, const std::vector<int>& to)
+    {
+        int sum = 0;
+        for (int x : from)
+        {
+            int best = 999;
+            for (int y : to) best = std::min (best, std::abs (x - y));
+            sum += best;
+        }
+        return sum;
+    };
+    return oneWay (a, b) + oneWay (b, a);
+}
+
+// Chord shape on a guitar in standard tuning (E2 A2 D3 G3 B3 E4): the root on the low E, A or D string,
+// every other string fretted within four frets (or open), muted when it has no chord tone there.
+// Returns the sounding notes, low string first.
+inline std::vector<int> guitarShape (const ChordItem& c)
+{
+    static const int strings[] { 40, 45, 50, 55, 59, 64 };
+    if (c.intervals.empty())
+        return {};
+
+    int tones = 0, essential = 1 << c.root;
+    for (int interval : c.intervals)
+    {
+        const int pc = (c.root + interval) % 12;
+        tones |= 1 << pc;
+        if (interval == 3 || interval == 4 || interval == 10 || interval == 11)
+            essential |= 1 << pc;
+    }
+    const bool hasThird = std::any_of (c.intervals.begin(), c.intervals.end(), [] (int i) { return i == 3 || i == 4; });
+    if (! hasThird)   // sus and power chords: their 2nd, 4th or 5th takes the place of the third
+        for (int interval : c.intervals)
+            if (interval == 2 || interval == 5 || interval == 7)
+                essential |= 1 << ((c.root + interval) % 12);
+
+    std::vector<int> best;
+    double bestScore = -1.0e9;
+    for (int rs = 0; rs < 3; ++rs)
+    {
+        const int rootFret = ((c.root - strings[rs]) % 12 + 12) % 12;
+        if (rootFret > 10)
+            continue;
+        const int low = rootFret <= 3 ? 0 : rootFret - 1, high = rootFret <= 3 ? 3 : rootFret + 3;
+        std::vector<int> notes { strings[rs] + rootFret };
+        int covered = 1 << c.root, minFret = rootFret > 0 ? rootFret : 99, maxFret = rootFret, muted = 0, open = rootFret == 0 ? 1 : 0;
+        for (int s = rs + 1; s < 6; ++s)
+        {
+            int pick = -1;
+            double pickScore = -1.0e9;
+            for (int f = 0; f <= high; ++f)
+            {
+                if (f != 0 && f < low)
+                    continue;
+                const int pc = (strings[s] + f) % 12;
+                if ((tones & (1 << pc)) == 0 || strings[s] + f <= notes.front())
+                    continue;   // not a chord tone, or under the root (an open string below a high root)
+                if (f > 0 && std::max (maxFret, f) - std::min (minFret, f) > 3)
+                    continue;
+                double score = (covered & (1 << pc)) != 0 ? 0.0 : ((essential & (1 << pc)) != 0 ? 10.0 : 5.0);
+                score += f == 0 ? 0.3 : -0.5 * std::abs (f - rootFret);
+                if (s == rs + 1 && pc == (c.root + 7) % 12)
+                    score += 7.0;   // the fifth right above the root, as in barre chords (F = F C F A C F)
+                if (score > pickScore) { pickScore = score; pick = f; }
+            }
+            if (pick < 0) { ++muted; continue; }
+            if (pick > 0) { minFret = std::min (minFret, pick); maxFret = std::max (maxFret, pick); }
+            else ++open;
+            covered |= 1 << ((strings[s] + pick) % 12);
+            notes.push_back (strings[s] + pick);
+        }
+        // More strings, open strings and the first frets sound like a guitarist's first choice
+        double score = 3.0 * (double) notes.size() - 2.0 * muted - 0.8 * rootFret + 0.5 * open + (rs == 0 ? 1.0 : rs == 1 ? 0.5 : 0.0);
+        for (int pc = 0; pc < 12; ++pc)
+            if ((essential & (1 << pc)) != 0 && (covered & (1 << pc)) == 0)
+                score -= 8.0;
+        if (notes.size() >= 3 && score > bestScore)
+        {
+            bestScore = score;
+            best = notes;
+        }
+    }
+    std::sort (best.begin(), best.end());
+    return best;
+}
+} // namespace detail
+
+// Chord notes of a whole progression in the chosen voicing. 'cores' gets, per chord, how many notes a
+// whole-chord hit plays (-1 = the reference rule). Close without inversion or octave keeps the stacks.
+inline void applyVoicing (const Progression& prog, const Voicing& v,
+                          std::vector<std::vector<int>>& stacks, std::vector<int>& cores)
+{
+    using namespace detail;
+    cores.assign (prog.size(), -1);
+    std::vector<int> previous;
+    for (size_t k = 0; k < prog.size(); ++k)
+    {
+        const auto& chord = prog[k];
+        auto& stack = stacks[k];
+        if (stack.empty())
+            continue;
+
+        if (v.mode != closeVoicing || chord.inversion != 0)
+        {
+            std::vector<int> core;
+            if (v.mode == guitarVoicing)
+                core = guitarShape (chord);
+            if (core.empty())
+                core = coreOf (stack, 0);   // each chord tone once, as a whole-chord hit plays them
+
+            if (v.mode == openVoicing)
+                core = openUp (core);
+            else if (v.mode == smoothVoicing && ! previous.empty())
+            {
+                // The inversion closest to the previous chord, its bass within a fifth of the reference
+                const auto reference = core;
+                int bestCost = 1 << 30;
+                for (int inv = 0; inv < (int) reference.size(); ++inv)
+                    for (int shift : { 0, -12 })
+                    {
+                        auto candidate = invert (reference, inv);
+                        for (auto& n : candidate) n += shift;
+                        if (std::abs (candidate.front() - reference.front()) > 7)
+                            continue;
+                        const int cost = distance (candidate, previous);
+                        if (cost < bestCost) { bestCost = cost; core = candidate; }
+                    }
+            }
+
+            core = invert (core, chord.inversion);
+            previous = core;
+            cores[k] = (int) core.size();
+            stack = extendCore (core);
+        }
+        else
+            previous = coreOf (stack, 0);
+
+        if (chord.octave != 0)
+            for (auto& n : stack) n += 12 * chord.octave;
+    }
+}
+
+//==============================================================================
 namespace detail
 {
 struct PartInfo
@@ -767,6 +980,8 @@ inline std::vector<NoteEvent> renderProgression (const Progression& prog, const 
         chordNotesOf.push_back (chordStack (c, voicing, chordInfo.numNotes, chordTargetNote));
         bassNotesOf.push_back (bassStack (c, bassStart, voicing.key));
     }
+    std::vector<int> coreSizes;
+    applyVoicing (prog, voicing, chordNotesOf, coreSizes);
 
     constexpr double releaseGap = 0.02 * 100.0 / 60.0;   // OneMotion lets go 20 ms early (in beats at 100 BPM)
     std::vector<Note> notes;
@@ -1038,13 +1253,16 @@ inline std::vector<NoteEvent> renderProgression (const Progression& prog, const 
             {
                 if (! isBass && item.remaining)
                 {
-                    // Every chord tone from item.n up (until a pitch class repeats, or numNotes)
+                    // Every chord tone from item.n up (until a pitch class repeats, or numNotes).
+                    // Another voicing plays its whole core (all the strings of a guitar shape).
                     const int f = chordPart.numNotes;
+                    const int core = coreSizes[(size_t) current];
                     int seen = 0, taken = 0;
                     for (int m = 0; m < 99 && m < (int) list.size(); ++m)
                     {
                         const int bit = 1 << (((list[(size_t) m] % 12) + 12) % 12);
-                        if (f != 0) { if (taken >= f - item.n) break; }
+                        if (core >= 0) { if (m >= core) break; }
+                        else if (f != 0) { if (taken >= f - item.n) break; }
                         else { if (seen & bit) break; seen |= bit; }
                         if (m < item.n)
                             continue;
@@ -1075,6 +1293,24 @@ inline std::vector<NoteEvent> renderProgression (const Progression& prog, const 
     // Note ends: own release, a retrigger of the same key, the pedal, or the end of the loop.
     // Only the second loop is kept, moved back to 0.
     std::sort (pedalReleases.begin(), pedalReleases.end());
+
+    // STRUM: the chord notes struck together come one after the other, low to high
+    std::vector<int> strumRank (notes.size(), 0);
+    if (voicing.strum > 0)
+    {
+        std::vector<size_t> struck;
+        for (size_t k = 0; k < notes.size(); ++k)
+            if (notes[k].part == 0) struck.push_back (k);
+        std::sort (struck.begin(), struck.end(), [&notes] (size_t x, size_t y)
+        {
+            if (std::abs (notes[x].start - notes[y].start) > 1.0e-6) return notes[x].start < notes[y].start;
+            return notes[x].pitch < notes[y].pitch;
+        });
+        for (size_t r = 1; r < struck.size(); ++r)
+            if (std::abs (notes[struck[r]].start - notes[struck[r - 1]].start) <= 1.0e-6)
+                strumRank[struck[r]] = strumRank[struck[r - 1]] + 1;
+    }
+
     for (size_t k = 0; k < notes.size(); ++k)
     {
         const auto& n = notes[k];
@@ -1098,12 +1334,27 @@ inline std::vector<NoteEvent> renderProgression (const Progression& prog, const 
         if (replaced)
             continue;
         end = std::max (end, n.start + 0.01);
-        const int vel = juce::jlimit (1, 127, (int) std::lround (127.0 * n.velocity));
+        int vel = juce::jlimit (1, 127, (int) std::lround (127.0 * n.velocity));
         const int channel = n.part + 1;
-        out.push_back ({ n.start - from, n.pitch, true, vel, NoteEvent::noteEvent, channel });
         // Keep the release inside the live loop, close enough to round to its final MIDI tick.
         constexpr double endMargin = 0.25 / midiTicksPerQuarter;
-        out.push_back ({ std::min (end, to - endMargin) - from, n.pitch, false, 0, NoteEvent::noteEvent, channel });
+        const double off = std::min (end, to - endMargin) - from;
+        double on = n.start - from;
+
+        // Up to a 64th note between two strings at full STRUM
+        on += strumRank[k] * voicing.strum / 100.0 * 0.0625;
+        if (voicing.humanize > 0)
+        {
+            // Same variation for the same note at the same place: live and dropped MIDI match
+            juce::Random feel ((juce::int64) n.pitch * 1000003 + std::llround (on * 960.0) * 31 + n.part);
+            const double amount = voicing.humanize / 100.0;
+            on += (feel.nextDouble() * 2.0 - 1.0) * amount * 0.025;   // up to 1/40 of a beat early or late
+            vel = juce::jlimit (1, 127, vel + (int) std::lround ((feel.nextDouble() * 2.0 - 1.0) * amount * 18.0));
+        }
+        on = juce::jlimit (0.0, std::max (0.0, off - 0.01), on);
+
+        out.push_back ({ on, n.pitch, true, vel, NoteEvent::noteEvent, channel });
+        out.push_back ({ off, n.pitch, false, 0, NoteEvent::noteEvent, channel });
     }
 
     const double from = keptLoop * loopEnd, to = from + loopEnd;

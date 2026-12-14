@@ -4,7 +4,7 @@ cmake_minimum_required(VERSION 3.22)
 set(CMAKE_OSX_ARCHITECTURES "arm64;x86_64" CACHE STRING "")
 set(CMAKE_OSX_DEPLOYMENT_TARGET "11.0" CACHE STRING "")
 
-project(SwellChordMotion VERSION 1.5.1)
+project(SwellChordMotion VERSION 1.6.0)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -105,4 +105,13 @@ if(SWELL_BUILD_TESTS)
     target_compile_definitions(SwellHostTransport PRIVATE
         $<TARGET_PROPERTY:SwellChordMotion,COMPILE_DEFINITIONS>)
     add_test(NAME HostTransport COMMAND SwellHostTransport)
+
+    # Voicings (guitar shapes), strum, humanize, factory progressions, user presets, MIDI drops
+    add_executable(SwellVoicings Tests/Voicings.cpp)
+    target_link_libraries(SwellVoicings PRIVATE SwellChordMotion)
+    target_include_directories(SwellVoicings PRIVATE Source
+        $<TARGET_PROPERTY:SwellChordMotion,INCLUDE_DIRECTORIES>)
+    target_compile_definitions(SwellVoicings PRIVATE
+        $<TARGET_PROPERTY:SwellChordMotion,COMPILE_DEFINITIONS>)
+    add_test(NAME Voicings COMMAND SwellVoicings)
 endif()

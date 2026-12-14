@@ -4,6 +4,7 @@
 #include "Licence/SwellLicence.h"
 #include "StyleEngine.h"
 #include "SwellSynth.h"
+#include "Progressions.h"
 
 class SwellChordMotionProcessor : public juce::AudioProcessor,
                                   private juce::ValueTree::Listener
@@ -57,11 +58,29 @@ public:
     void startPreview (const ChordEngine::ChordItem&);
     void stopPreview();
 
-    // Writes the progression as a .mid file in the export folder and returns it
-    juce::File exportMidiFile (const juce::File& folder = getExportFolder()) const;
-    bool writeMidiTo (juce::OutputStream&) const;
-    juce::String getExportFileName() const;
+    // What DRAG MIDI drops: chords and bass in one track (channels 1 and 2), in two tracks, or one part.
+    // Saved with the project.
+    enum class MidiContent { chordsAndBass, twoTracks, chordsOnly, bassOnly };
+    MidiContent getDragContent() const;
+    void setDragContent (MidiContent);
+
+    // Writes the progression (or the given chords) as a .mid file in the export folder and returns it
+    juce::File exportMidiFile (const juce::File& folder = getExportFolder()) const;   // as set in getDragContent()
+    juce::File exportMidi (MidiContent, const ChordEngine::Progression* only = nullptr, const juce::File& folder = getExportFolder()) const;
+    bool writeMidiTo (juce::OutputStream&, MidiContent = MidiContent::chordsAndBass, const ChordEngine::Progression* only = nullptr) const;
+    juce::String getExportFileName (const ChordEngine::Progression* only = nullptr, MidiContent = MidiContent::chordsAndBass) const;
     static juce::File getExportFolder();
+
+    // Replaces the whole progression in one undo step (presets). Roots are pitch classes in the current key.
+    void setProgression (const ChordEngine::Progression&);
+
+    // PRESETS menu: factory progressions (in the current key), and the user's own presets
+    // (progression + sound settings) as files in Documents/Swell Chord Motion/Presets
+    void loadFactory (const Progressions::Factory&);
+    static juce::File getPresetFolder();
+    juce::File saveUserPreset (const juce::String& name, const juce::File& folder = getPresetFolder()) const;
+    bool loadUserPreset (const juce::File&);
+    static constexpr const char* presetExtension = ".swellchords";
 
     juce::AudioProcessorValueTreeState apvts;
     juce::UndoManager undoManager;
@@ -127,6 +146,7 @@ private:
     ChordEngine::ArpSettings lastArp { -1, -1, false };
     ChordEngine::Voicing lastVoicing { -1, -1 };
     std::atomic<float>* followHostParam = nullptr;
+    std::atomic<float> *voicingParam = nullptr, *humanizeParam = nullptr, *strumParam = nullptr;
     std::atomic<float> *keyParam, *scaleParam, *velocityParam, *chordRangeParam, *bassRangeParam, *arpParam, *arpStepParam, *arpMirrorParam;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (SwellChordMotionProcessor)

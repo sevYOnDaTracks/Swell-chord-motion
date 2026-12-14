@@ -74,8 +74,14 @@ struct ChordItem
     std::vector<int> intervals;   // semitones above the root, first one is 0
     int beats = 4;
     juce::String symbol;          // preserves aliases with the same tones, e.g. add2 and add9
+    int inversion = 0;            // 0 = as voiced, 1-3 = the lowest notes go up an octave
+    int octave = 0;               // -1, 0 or +1 octave, for this chord only
 
-    bool operator== (const ChordItem& o) const { return root == o.root && intervals == o.intervals && beats == o.beats && symbol == o.symbol; }
+    bool operator== (const ChordItem& o) const
+    {
+        return root == o.root && intervals == o.intervals && beats == o.beats && symbol == o.symbol
+            && inversion == o.inversion && octave == o.octave;
+    }
 };
 
 using Progression = std::vector<ChordItem>;
@@ -215,6 +221,36 @@ inline juce::String noteName (int pc, int key, int scale)
 
 inline juce::String chordName (const ChordItem& c, int key, int scale) { return noteName (c.root, key, scale) + (c.symbol.isEmpty() ? chordSuffix (c.intervals) : c.symbol); }
 
+// Degree of a chord in the key, as a roman numeral: upper case for major, lower case for minor,
+// ° for diminished, + for augmented. Roots outside the scale take a flat or a sharp (bVII, #IV).
+inline juce::String romanNumeral (const ChordItem& c, int key, int scale)
+{
+    static const char* numerals[] { "I", "II", "III", "IV", "V", "VI", "VII" };
+    const auto& steps = scaleSteps (scale);
+    const int rise = ((c.root - keyPitch (key)) % 12 + 12) % 12;
+    juce::String accidental;
+    int degree = -1;
+    for (int d = 0; d < 7 && degree < 0; ++d)
+        if (steps[(size_t) d] == rise) degree = d;
+    for (int d = 0; d < 7 && degree < 0; ++d)
+        if ((steps[(size_t) d] + 11) % 12 == rise) { degree = d; accidental = "b"; }
+    for (int d = 0; d < 7 && degree < 0; ++d)
+        if ((steps[(size_t) d] + 1) % 12 == rise) { degree = d; accidental = "#"; }
+    if (degree < 0)
+        return {};
+
+    auto has = [&c] (int interval) { return std::find (c.intervals.begin(), c.intervals.end(), interval) != c.intervals.end(); };
+    const bool minorThird = has (3) && ! has (4);
+    juce::String numeral (numerals[degree]);
+    if (minorThird)
+        numeral = numeral.toLowerCase();
+    if (minorThird && has (6) && ! has (7))
+        numeral << (has (10) ? juce::String::fromUTF8 ("\xc3\xb8") : juce::String::fromUTF8 ("\xc2\xb0"));   // ø or °
+    else if (has (4) && has (8) && ! has (7))
+        numeral << "+";
+    return accidental + numeral;
+}
+
 // One cell of the palette: row 0 = sus2, 1 = triad, 2 = sus4, 3 = seventh.
 // sus chords only exist when their notes belong to the scale (empty cell otherwise).
 inline std::optional<ChordItem> paletteChord (int key, int scale, int degree, int row)
@@ -250,14 +286,22 @@ inline std::optional<ChordItem> paletteChord (int key, int scale, int degree, in
 // The reference project offsets both style ranges by three semitones. Store the
 // chord and bass ranges separately: either dotted range can move in OneMotion.
 constexpr int referenceRangeShift = -3;
+// VOICING menu: how the chord notes are laid out
+enum VoiceMode { closeVoicing, smoothVoicing, openVoicing, guitarVoicing };
+inline const juce::StringArray voiceModeNames { "Close", "Smooth", "Open", "Guitar" };
+
 struct Voicing
 {
     int key = 0, scale = 0;
     int chordShift = referenceRangeShift, bassShift = referenceRangeShift;
+    int mode = closeVoicing;      // VoiceMode
+    int humanize = 0;             // 0-100: timing and velocity variations
+    int strum = 0;                // 0-100: chord notes one after the other, low to high
 
     bool operator!= (const Voicing& other) const
     {
-        return key != other.key || scale != other.scale || chordShift != other.chordShift || bassShift != other.bassShift;
+        return key != other.key || scale != other.scale || chordShift != other.chordShift || bassShift != other.bassShift
+            || mode != other.mode || humanize != other.humanize || strum != other.strum;
     }
 };
 

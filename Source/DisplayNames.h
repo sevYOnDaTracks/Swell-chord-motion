@@ -115,7 +115,18 @@ inline juce::StringArray arpNames()
 {
     auto out = ChordEngine::arpNames();
     out.set (0, swell::tr ("Off (style)", "Désactivé (style)", "Desactivado (estilo)"));
+    for (auto& name : out)
+        if (name.startsWith ("Guitar "))
+            name = swell::tr ("Guitar ", "Guitare ", "Guitarra ") + name.fromFirstOccurrenceOf (" ", false, false);
     return out;
+}
+
+inline juce::StringArray voiceModeNames()
+{
+    return swell::tr ({ { "Close", "Serré", "Cerrado" },
+                        { "Smooth", "Enchaîné", "Enlazado" },
+                        { "Open", "Ouvert", "Abierto" },
+                        { "Guitar", "Guitare", "Guitarra" } });
 }
 
 inline juce::StringArray instrumentNames()
