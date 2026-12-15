@@ -39,6 +39,7 @@ Le fonctionnement s'inspire du [Chord Player de OneMotion](https://www.onemotion
 | **Synchro DAW** | Suit le tempo et la lecture de ton DAW. **FOLLOW DAW** éteint, la progression ne joue qu'avec **PLAY**, toujours au tempo du DAW |
 | **DRAG MIDI** | Exporte la progression en MIDI avec la vélocité de chaque note. Le bouton ▾ choisit ce qui est déposé : accords et basse sur une piste, sur deux pistes, accords seuls ou basse seule. Un accord glissé de la palette ou de la progression vers le DAW s'y dépose seul. **VEL** règle la force des attaques de 1 à 127 pour la lecture et le fichier. **Result** affiche les notes, en ambre pour les accords et en bleu pour la basse |
 | **LINK TO SWELL KEY** | Un clic règle KEY et SCALE sur la gamme trouvée par le plugin Swell Key |
+| **CAPTURE (IA)** | Transforme un sample ou l'audio d'une piste en notes MIDI avec le modèle Basic Pitch de Spotify, directement dans le plugin et sans connexion. Les notes s'écoutent avec les instruments du plugin, se nettoient au clic et se glissent dans le DAW. **ACCORDS → PROGRESSION** en tire la tonalité et les accords. Voir [CAPTURE](#capture--de-laudio-au-midi) |
 
 ## Utilisation
 
@@ -56,6 +57,37 @@ Le fonctionnement s'inspire du [Chord Player de OneMotion](https://www.onemotion
 > Astuce FL Studio : mets **INSTR** sur `MIDI Out`, puis route la sortie MIDI du plugin vers n'importe quel instrument.
 > Comme l'export de OneMotion, les accords sortent sur le canal MIDI 1 et la basse sur le canal 2.
 > En 3/4 et 6/8 (Waltz, Jazz Waltz, Flamenco 1-2, Polyrhythm), une durée de 4 vaut une mesure, comme sur OneMotion.
+
+## CAPTURE : de l'audio au MIDI
+
+<p align="center">
+  <img src="docs/capture.jpg" alt="Onglet CAPTURE" width="820">
+</p>
+
+L'onglet **Capture** écoute un audio et écrit les notes qu'il entend. La détection tourne dans le plugin (modèle [Basic Pitch](https://github.com/spotify/basic-pitch) de Spotify, 230 Ko), sans internet et sans rien envoyer.
+
+1. **Amène l'audio** :
+   - **glisse un fichier** (WAV, AIFF, MP3, FLAC, OGG ; M4A et CAF sur Mac) sur le plugin, ou **OUVRIR...** ;
+   - ou **REC** : envoie une piste dans l'entrée side-chain du plugin. Si le DAW joue, la prise démarre à la mesure suivante et dure le nombre de mesures choisi ; DAW arrêté, elle démarre au premier son. Arrêter le DAW ou **STOP** termine la prise. Elle est gardée en WAV dans `Documents/Swell Chord Motion/Captures`.
+2. **Choisis le passage** : **MESURES** 1, 2, 4 (par défaut) ou 8 au tempo, ou **LIBRE** pour tirer la sélection à la souris. Un clic sur la forme d'onde déplace le début ; molette pour défiler, Cmd + molette pour zoomer. Le **TEMPO** est lu dans le nom du fichier (« 92bpm ») ou repris du DAW.
+3. **Règle le résultat** :
+   - **GRILLE** : quantification 1/4 à 1/32, triolets, ou **OFF** pour garder le jeu tel quel (1/16 par défaut) ;
+   - **NOTES** : *Moins de notes* garde les notes nettes, *Plus de notes* va aussi chercher les notes faibles (et fait plus d'erreurs). *Moins* et *Normal* enlèvent les fausses notes qu'ajoute souvent le modèle une octave au-dessus d'une note jouée ; *Plus* les garde ;
+   - **un clic sur une note** la supprime (elle reste en pointillés, un autre clic la remet ; Cmd+Z marche aussi).
+4. **Écoute** avec ▶ : les notes jouent avec l'instrument choisi (**INSTR**), en boucle sur la sélection. **SOURCE** ajoute l'audio d'origine pour comparer.
+5. **GLISSER MIDI** dépose les notes dans le DAW (fichier MIDI, canal 1, au tempo de la capture).
+6. **ACCORDS → PROGRESSION** (bonus) : détecte la tonalité, règle **SCALE** et remplit la progression avec un accord par demi-mesure, fusionné quand il se répète.
+
+> **Ce qu'il faut savoir** : la détection est très bonne sur **un instrument seul** (piano, guitare, voix, basse, synthé). Sur **un morceau complet** (batterie, voix et instruments mélangés), les notes sont approximatives : c'est un point de départ à nettoyer, pas une partition. Les sons très brillants peuvent encore donner quelques notes fantômes à l'octave ou à la douzième.
+
+Limites de cette version :
+
+- la capture side-chain dépend du DAW (il faut pouvoir envoyer une piste vers l'entrée d'un instrument) et n'a pas encore été essayée dans chaque DAW : le dépôt de fichier marche partout ;
+- dans le **Standalone**, JUCE coupe l'entrée audio par défaut : décocher **Mute audio input** dans *Options → Audio/MIDI Settings* (le Mac demande aussi l'autorisation du micro) ;
+- mesures en 4/4 ; 3 minutes d'audio au plus (au-delà, les 3 premières minutes) ;
+- pas de séparation des instruments : pour un morceau complet, isole d'abord la partie voulue (stem).
+
+Le modèle Basic Pitch (© 2022 Spotify AB) est sous licence Apache 2.0 ; son texte est dans `ThirdParty/basic-pitch/LICENSE` et dans le plugin (⚙ → *Licences tierces*). Il est lu par un petit moteur ONNX écrit pour le plugin (`Source/Capture/OnnxLite`), sans bibliothèque externe : le plugin ne grossit que d'environ 0,3 Mo.
 
 ## Lancer le Standalone
 
@@ -110,6 +142,12 @@ Source/
 ├── SwellSynth.h         instruments intégrés
 ├── PluginProcessor.*    paramètres, progression (undo/redo), synchro DAW, export MIDI
 ├── PluginEditor.*       interface : palette, progression, clavier
+├── CapturePanel.*       interface de l'onglet CAPTURE (forme d'onde, sélection, notes)
+├── Capture/
+│   ├── OnnxLite.*       lecteur ONNX minimal (les 23 opérations du modèle Basic Pitch)
+│   ├── BasicPitch.*     modèle Basic Pitch : prédiction et création des notes
+│   ├── CaptureTools.h   sélection, quantification, nettoyage, tonalité, accords, fichier MIDI
+│   └── CaptureEngine.*  chargement, enregistrement side-chain, transcription en tâche de fond
 └── SwellLookAndFeel.h   charte graphique Swell (couleurs, logo, boutons)
 ```
 
@@ -122,4 +160,4 @@ Source/
 
 ---
 
-<p align="center"><sub>Swell-audio · Chord Motion v1.6.0 · by @sevyondatracks</sub></p>
+<p align="center"><sub>Swell-audio · Chord Motion v1.7.0 · by @sevyondatracks</sub></p>

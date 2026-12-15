@@ -885,7 +885,7 @@ void ResultRoll::mouseWheelMove (const MouseEvent& e, const MouseWheelDetails& w
 SwellChordMotionEditor::SwellChordMotionEditor (SwellChordMotionProcessor& p)
     : AudioProcessorEditor (p), proc (p),
       keyboard (p.keyboardState),
-      resultRoll (p), lane (p), midiButton (p)
+      capturePanel (p), resultRoll (p), lane (p), midiButton (p)
 {
     SwellSettings::loadTheme();
     lnf.refreshColours();
@@ -991,8 +991,13 @@ SwellChordMotionEditor::SwellChordMotionEditor (SwellChordMotionProcessor& p)
 
     rangesButton.onClick = [this] { showRanges(); };
     rangesButton.setTooltip (swell::tr ("Set the starting notes of the bass and chord ranges", "Règle les notes de départ des registres de basse et d'accords", "Ajusta las notas iniciales de los registros de bajo y de acordes"));
-    for (auto* button : { &chordsTab, &resultTab, &holdButton, &rangesButton })
+    for (auto* button : { &chordsTab, &resultTab, &captureTab, &holdButton, &rangesButton })
         addAndMakeVisible (button);
+    captureTab.setTooltip (swell::tr ("CAPTURE: turn a sample or a recorded track into MIDI notes (AI transcription)",
+                                      "CAPTURE : transforme un sample ou une piste enregistrée en notes MIDI (transcription par IA)",
+                                      "CAPTURE: convierte un sample o una pista grabada en notas MIDI (transcripción por IA)"));
+    captureTab.onClick = [this] { showView (2); };
+    addChildComponent (capturePanel);
     restoreButton.setTooltip (swell::tr ("Bring back every note deleted in the Result view", "Remet toutes les notes supprimées dans le Résultat",
                                          "Recupera todas las notas borradas en el Resultado"));
     restoreButton.onClick = [this] { proc.restoreNotes(); };
@@ -1136,12 +1141,16 @@ void SwellChordMotionEditor::showSettings()
     menu.addSectionHeader (swell::tr ("WINDOW SIZE", "TAILLE DE LA FENÊTRE", "TAMAÑO DE LA VENTANA"));
     for (int percent : { 80, 100, 125, 150 })
         menu.addItem (100 + percent, String (percent) + " %", true, std::abs (getWidth() - baseWidth * percent / 100) <= 2);
+    menu.addSeparator();
+    menu.addItem (500, swell::tr ("Third-party licences (Basic Pitch)...", "Licences tierces (Basic Pitch)...", "Licencias de terceros (Basic Pitch)..."));
 
     menu.showMenuAsync (PopupMenu::Options().withTargetComponent (&settingsButton),
                         [safe = Component::SafePointer<SwellChordMotionEditor> (this)] (int result)
     {
         if (safe == nullptr || result == 0) return;
-        if (result > 100)
+        if (result == 500)
+            safe->showLicences();
+        else if (result > 100)
         {
             const int width = baseWidth * (result - 100) / 100;
             safe->setSize (width, roundToInt ((double) width * baseHeight / baseWidth));
@@ -1232,17 +1241,80 @@ void SwellChordMotionEditor::refreshPalette()
     lane.refresh();
 }
 
-void SwellChordMotionEditor::showResult (bool show)
+void SwellChordMotionEditor::showView (int newView)
 {
+    view = newView;
+    const bool show = view == 1;
     resultVisible = show;
-    chordsTab.setToggleState (! show, dontSendNotification);
-    resultTab.setToggleState (show, dontSendNotification);
-    for (auto& cell : cells) { cell->release(); cell->setVisible (! show); }
-    holdButton.setVisible (! show);
+    chordsTab.setToggleState (view == 0, dontSendNotification);
+    resultTab.setToggleState (view == 1, dontSendNotification);
+    captureTab.setToggleState (view == 2, dontSendNotification);
+    for (auto& cell : cells) { cell->release(); cell->setVisible (view == 0); }
+    holdButton.setVisible (view == 0);
     restoreButton.setVisible (show && proc.countDeletedNotes() > 0);
     resultRoll.setVisible (show);
     if (show) resultRoll.refresh();
+    // CAPTURE takes the place of the keyboard and the palette; its playback stops when leaving it
+    keyboard.setVisible (view != 2);
+    capturePanel.setVisible (view == 2);
+    if (view != 2) proc.capture.listen = false;
     content.repaint();
+}
+
+bool SwellChordMotionEditor::isInterestedInFileDrag (const StringArray& files)
+{
+    for (const auto& f : files)
+        if (swell::capture::CaptureEngine::canLoad (f)) return true;
+    return false;
+}
+
+void SwellChordMotionEditor::fileDragEnter (const StringArray&, int, int)
+{
+    showView (2);
+    capturePanel.setDropHighlight (true);
+}
+
+void SwellChordMotionEditor::fileDragExit (const StringArray&)
+{
+    capturePanel.setDropHighlight (false);
+}
+
+void SwellChordMotionEditor::filesDropped (const StringArray& files, int, int)
+{
+    capturePanel.setDropHighlight (false);
+    for (const auto& f : files)
+        if (swell::capture::CaptureEngine::canLoad (f))
+        {
+            showView (2);
+            capturePanel.openFile (File (f));
+            return;
+        }
+}
+
+void SwellChordMotionEditor::showLicences()
+{
+    const String licence (BinaryData::LICENSE, (size_t) BinaryData::LICENSESize);
+    auto* editor = new TextEditor();
+    editor->setMultiLine (true);
+    editor->setReadOnly (true);
+    editor->setScrollbarsShown (true);
+    editor->setFont (swellFont (12.0f));
+    editor->setText (swell::tr ("CAPTURE uses the Basic Pitch transcription model, Copyright 2022 Spotify AB, under the Apache License 2.0 "
+                                "(https://github.com/spotify/basic-pitch). The model runs inside the plug-in: your audio never leaves your computer.",
+                                "CAPTURE utilise le modèle de transcription Basic Pitch, Copyright 2022 Spotify AB, sous licence Apache 2.0 "
+                                "(https://github.com/spotify/basic-pitch). Le modèle tourne dans le plugin : ton audio ne quitte jamais ton ordinateur.",
+                                "CAPTURE usa el modelo de transcripción Basic Pitch, Copyright 2022 Spotify AB, bajo la licencia Apache 2.0 "
+                                "(https://github.com/spotify/basic-pitch). El modelo se ejecuta dentro del plugin: tu audio nunca sale de tu ordenador.")
+                     + "\n\n" + licence);
+    editor->setSize (560, 420);
+    DialogWindow::LaunchOptions options;
+    options.content.setOwned (editor);
+    options.dialogTitle = swell::tr ("Third-party licences", "Licences tierces", "Licencias de terceros");
+    options.dialogBackgroundColour = panel;
+    options.componentToCentreAround = this;
+    options.useNativeTitleBar = true;
+    options.resizable = true;
+    options.launchAsync();
 }
 
 void SwellChordMotionEditor::showRanges()
@@ -1397,12 +1469,15 @@ void SwellChordMotionEditor::paintContent (Graphics& g)
     g.setColour (accent);
     g.drawText ("CHORD MOTION", headerArea.getX() + 51, headerArea.getY() + 28, 170, 14, Justification::centredLeft);
 
-    // Palette / Result panel
+    // Palette / Result panel (CAPTURE draws its own)
     const auto panelArea = paletteArea.expanded (6).toFloat();
-    g.setGradientFill (ColourGradient (panel.withAlpha (0.9f), 0.0f, panelArea.getY(), backgroundLow.withAlpha (0.9f), 0.0f, panelArea.getBottom(), false));
-    g.fillRoundedRectangle (panelArea, 10.0f);
-    g.setColour (border.withAlpha (0.7f));
-    g.drawRoundedRectangle (panelArea.reduced (0.5f), 10.0f, 1.0f);
+    if (view != 2)
+    {
+        g.setGradientFill (ColourGradient (panel.withAlpha (0.9f), 0.0f, panelArea.getY(), backgroundLow.withAlpha (0.9f), 0.0f, panelArea.getBottom(), false));
+        g.fillRoundedRectangle (panelArea, 10.0f);
+        g.setColour (border.withAlpha (0.7f));
+        g.drawRoundedRectangle (panelArea.reduced (0.5f), 10.0f, 1.0f);
+    }
 
     // Section titles, each with a small bar of the theme
     auto title = [&g] (const String& t, Rectangle<int> area)
@@ -1413,14 +1488,16 @@ void SwellChordMotionEditor::paintContent (Graphics& g)
         g.setFont (swellFont (15.0f, true));
         g.drawText (t, area.withTrimmedLeft (10), Justification::centredLeft);
     };
-    title (resultVisible ? swell::tr ("Result", "Résultat", "Resultado") : swell::tr ("Chord palette", "Palette d'accords", "Paleta de acordes"), paletteTitleArea);
+    if (view != 2)
+    {
+        title (resultVisible ? swell::tr ("Result", "Résultat", "Resultado") : swell::tr ("Chord palette", "Palette d'accords", "Paleta de acordes"), paletteTitleArea);
+        g.setFont (swellFont (14.0f, true));
+        g.setColour (dim);
+        const int rightButtons = resultVisible ? (restoreButton.isVisible() ? restoreButton.getWidth() + 10 : 0) : 88;
+        g.drawText (resultVisible ? resultRoll.selection : paletteTitle,
+                    paletteTitleArea.withTrimmedLeft (180).withTrimmedRight (rightButtons), Justification::centredRight);
+    }
     title (swell::tr ("Progression", "Progression", "Progresión"), progressionTitleArea);
-
-    g.setFont (swellFont (14.0f, true));
-    g.setColour (dim);
-    const int rightButtons = resultVisible ? (restoreButton.isVisible() ? restoreButton.getWidth() + 10 : 0) : 88;
-    g.drawText (resultVisible ? resultRoll.selection : paletteTitle,
-                paletteTitleArea.withTrimmedLeft (180).withTrimmedRight (rightButtons), Justification::centredRight);
 
     auto footer = Rectangle<int> (baseWidth, baseHeight).removeFromBottom (24).reduced (22, 0);
     g.setFont (swellFont (11.5f));
@@ -1499,9 +1576,11 @@ void SwellChordMotionEditor::layoutContent()
 
     area.removeFromTop (10);
     auto tabs = area.removeFromTop (28);
-    chordsTab.setBounds (tabs.removeFromLeft (94));
+    chordsTab.setBounds (tabs.removeFromLeft (88));
     tabs.removeFromLeft (4);
-    resultTab.setBounds (tabs.removeFromLeft (94));
+    resultTab.setBounds (tabs.removeFromLeft (88));
+    tabs.removeFromLeft (4);
+    captureTab.setBounds (tabs.removeFromLeft (92));
     tabs.removeFromLeft (12);
     presetsButton.setBounds (tabs.removeFromLeft (110));
     rangesButton.setBounds (tabs.removeFromRight (92));
@@ -1529,6 +1608,8 @@ void SwellChordMotionEditor::layoutContent()
     constexpr int rowHeight = 44, gap = 4;
     paletteArea = area.removeFromTop (4 * rowHeight + 3 * gap);
     resultRoll.setBounds (paletteArea);
+    // CAPTURE covers the keyboard, the palette title and the palette
+    capturePanel.setBounds (paletteArea.getX() - 6, keyboard.getY(), paletteArea.getWidth() + 12, paletteArea.getBottom() + 6 - keyboard.getY());
     const int width = paletteArea.getWidth() - 6 * gap;
     for (int row = 0; row < 4; ++row)
         for (int degree = 0; degree < 7; ++degree)

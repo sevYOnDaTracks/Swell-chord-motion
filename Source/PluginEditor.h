@@ -4,6 +4,7 @@
 #include "PluginProcessor.h"
 #include "SwellLookAndFeel.h"
 #include "SwellLang.h"
+#include "CapturePanel.h"
 
 // Plays a chord in the current style while the mouse is held
 class ChordPreview
@@ -169,6 +170,7 @@ private:
 
 class SwellChordMotionEditor : public juce::AudioProcessorEditor,
                                public juce::DragAndDropContainer,
+                               public juce::FileDragAndDropTarget,
                                private juce::Timer
 {
 public:
@@ -184,6 +186,12 @@ public:
 
     // Everything is laid out at this size, then scaled to the window (resizable, same proportions)
     static constexpr int baseWidth = 1000, baseHeight = 610;
+
+    // An audio file dropped anywhere on the window goes to CAPTURE
+    bool isInterestedInFileDrag (const juce::StringArray&) override;
+    void fileDragEnter (const juce::StringArray&, int, int) override;
+    void fileDragExit (const juce::StringArray&) override;
+    void filesDropped (const juce::StringArray&, int, int) override;
 
 private:
     struct ScaledContent : public juce::Component
@@ -245,6 +253,7 @@ private:
     ChordKeyboard keyboard;
 
     juce::TextButton chordsTab { swell::tr ("Chords", "Accords", "Acordes") }, resultTab { swell::tr ("Result", "Résultat", "Resultado") },
+                     captureTab { "Capture" },
                      holdButton { swell::tr ("Hold", "Tenir", "Mantener") }, rangesButton { swell::tr ("Ranges", "Registres", "Registros") },
                      restoreButton;   // Result view: brings back the deleted notes
 
@@ -255,8 +264,12 @@ private:
     juce::Slider humanizeSlider, strumSlider;
     juce::Label voicingLabel, humanizeLabel, strumLabel;
     juce::String paletteTitle;
-    void showResult (bool);
+    void showResult (bool show) { showView (show ? 1 : 0); }
+    void showView (int);   // 0 = chord palette, 1 = Result, 2 = CAPTURE
+    void showLicences();
+    int view = 0;
     bool resultVisible = false;
+    CapturePanel capturePanel;
     ResultRoll resultRoll;
     std::vector<std::unique_ptr<PaletteCell>> cells;   // 4 rows x 7 degrees
 

@@ -40,6 +40,6 @@ jobs:
           if (!(Test-Path 'package/Swell Chord Motion.vst3/Contents/x86_64-win/Swell Chord Motion.vst3')) { throw 'VST3 binary missing' }
       - uses: actions/upload-artifact@v4
         with:
-          name: Swell-Chord-Motion-1.6.0-Windows-x64
+          name: Swell-Chord-Motion-1.7.0-Windows-x64
           path: package/
           if-no-files-found: error

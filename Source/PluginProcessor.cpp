@@ -7,7 +7,7 @@ using namespace juce;
 namespace
 {
 const Identifier progressionId ("PROGRESSION"), chordId ("CHORD"), rootId ("root"), intervalsId ("intervals"), beatsId ("beats"), baseKeyId ("baseKey"), symbolId ("symbol"),
-                 inversionId ("inversion"), octaveId ("octave"), mutedId ("muted"), dragContentId ("dragContent");
+                 inversionId ("inversion"), octaveId ("octave"), mutedId ("muted"), dragContentId ("dragContent"), captureId ("CAPTURE");
 
 ValueTree toTree (const ChordEngine::ChordItem& c)
 {
@@ -38,9 +38,17 @@ ChordEngine::ChordItem fromTree (const ValueTree& t)
 } // namespace
 
 SwellChordMotionProcessor::SwellChordMotionProcessor()
-    : AudioProcessor (BusesProperties().withOutput ("Output", AudioChannelSet::stereo(), true)),
-      apvts (*this, nullptr, "SwellChordMotion", createLayout())
+    : AudioProcessor (BusesProperties()
+                          // CAPTURE records what these inputs receive: the main one (track audio in some DAWs,
+                          // the audio input in the Standalone) and the side-chain (Logic, Live, Cubase, Studio One...)
+                          .withInput ("Capture In", AudioChannelSet::stereo(), true)
+                          .withInput ("Side-chain", AudioChannelSet::stereo(), true)
+                          .withOutput ("Output", AudioChannelSet::stereo(), true)),
+      apvts (*this, nullptr, "SwellChordMotion", createLayout()),
+      capture ([this] { return apvts.state.getOrCreateChildWithName (captureId, nullptr); }, undoManager,
+               [this] { return getTempo(); })
 {
+    capturePlayback.notes.reserve (4096);
     volumeParam     = apvts.getRawParameterValue ("vol");
     instrumentParam = apvts.getRawParameterValue ("instr");
     styleParam      = apvts.getRawParameterValue ("style");
@@ -334,8 +342,20 @@ void SwellChordMotionProcessor::stopPreview()
     ++sharedPreviewVersion;
 }
 
+bool SwellChordMotionProcessor::isCapture (const ValueTree& tree)
+{
+    return tree.hasType (captureId) || tree.getParent().hasType (captureId);
+}
+
 void SwellChordMotionProcessor::valueTreePropertyChanged (ValueTree& tree, const Identifier&)
 {
+    // A capture note deleted or brought back, by a click or by undo / redo
+    if (tree.getParent().hasType (captureId))
+    {
+        capture.publish();
+        return;
+    }
+
     // Parameter values also live in this tree; only chord edits (and the tonic they hang on) matter here
     if (tree.hasType (chordId) || tree.hasType (progressionId))
         publishProgression();
@@ -360,6 +380,7 @@ void SwellChordMotionProcessor::prepareToPlay (double sampleRate, int)
     reverb.setSampleRate (sampleRate);
     reverb.reset();
     gain.reset (sampleRate, 0.05);
+    capture.setPlaybackRate (sampleRate);
     generated.ensureSize (4096);
     // Keep the note counts: the next block sends their note-offs. Clearing them here would leave
     // the notes of the MIDI out hanging when the host restarts the audio (new sample rate or buffer size).
@@ -371,7 +392,13 @@ void SwellChordMotionProcessor::prepareToPlay (double sampleRate, int)
 bool SwellChordMotionProcessor::isBusesLayoutSupported (const BusesLayout& layouts) const
 {
     const auto& out = layouts.getMainOutputChannelSet();
-    return out == AudioChannelSet::stereo() || out == AudioChannelSet::mono();
+    if (out != AudioChannelSet::stereo() && out != AudioChannelSet::mono())
+        return false;
+    // The capture inputs are optional: off, mono or stereo
+    for (const auto& in : layouts.inputBuses)
+        if (! in.isDisabled() && in != AudioChannelSet::mono() && in != AudioChannelSet::stereo())
+            return false;
+    return true;
 }
 
 void SwellChordMotionProcessor::noteOn (MidiBuffer& buffer, int channel, int note, int velocity, int sample)
@@ -441,6 +468,24 @@ void SwellChordMotionProcessor::processBlock (AudioBuffer<float>& buffer, MidiBu
 {
     ScopedNoDenormals noDenormals;
     const int numSamples = buffer.getNumSamples();
+
+    // CAPTURE: the input buses come first in the buffer, take them before it becomes the output
+    if (const int inputs = jmin (getTotalNumInputChannels(), buffer.getNumChannels()); inputs > 0 && numSamples > 0 && licence->isUnlocked())
+    {
+        swell::capture::CaptureEngine::HostInfo host;
+        host.bpm = bpmParam->load();
+        if (wrapperType != wrapperType_Standalone)
+            if (auto* ph = getPlayHead())
+                if (auto pos = ph->getPosition())
+                {
+                    if (auto b = pos->getBpm()) host.bpm = *b;
+                    if (auto sig = pos->getTimeSignature()) { host.numerator = sig->numerator; host.denominator = sig->denominator; }
+                    if (auto ppq = pos->getPpqPosition(); ppq && pos->getIsPlaying()) { host.playing = true; host.ppq = *ppq; }
+                }
+        const AudioBuffer<float> in (buffer.getArrayOfWritePointers(), inputs, numSamples);
+        capture.recordBlock (in, numSamples, host);
+    }
+
     buffer.clear();
     generated.clear();
 
@@ -548,7 +593,24 @@ void SwellChordMotionProcessor::processBlock (AudioBuffer<float>& buffer, MidiBu
 
     const double ppqPerSample = bpm / 60.0 / sr;
 
-    if (previewOn)
+    // CAPTURE listening replaces the progression and the palette while it runs
+    capture.pullPlayback (capturePlayback);
+    const bool listenCapture = capture.listen.load() && capturePlayback.lengthBeats > 0.0;
+    if (listenCapture != captureActive)
+    {
+        flushNotes (generated, 0);
+        captureActive = listenCapture;
+        capturePpq = 0.0;
+    }
+    const double captureStart = capturePpq;
+
+    if (listenCapture)
+    {
+        playCapture (numSamples);
+        currentChord = -1;
+        playing = false;
+    }
+    else if (previewOn)
     {
         // Once is a single attack on pressing the pad, even mid-bar in the DAW.
         // Rhythmic patterns continue to follow the running host's grid.
@@ -623,9 +685,86 @@ void SwellChordMotionProcessor::processBlock (AudioBuffer<float>& buffer, MidiBu
             reverb.processMono (buffer.getWritePointer (0), numSamples);
     }
 
+    if (listenCapture && capture.sourceMonitor.load())
+        mixCaptureSource (buffer, captureStart);
+
     const float vol = volumeParam->load() / 100.0f;
     gain.setTargetValue (vol * vol * 1.4f);
     gain.applyGain (buffer, numSamples);
+}
+
+//==============================================================================
+void SwellChordMotionProcessor::playCapture (int numSamples)
+{
+    const auto& p = capturePlayback;
+    const double perSample = p.bpm / 60.0 / sr;
+    int done = 0;
+    while (done < numSamples)
+    {
+        const int count = jlimit (0, numSamples - done, (int) std::ceil ((p.lengthBeats - capturePpq) / perSample - 1.0e-9));
+        if (count > 0)
+        {
+            const double from = capturePpq, to = from + count * perSample;
+            auto sampleOf = [&] (double beat) { return jlimit (done, numSamples - 1, done + (int) ((beat - from) / perSample)); };
+            // Note-offs first: a note can end where the next one of the same pitch starts
+            for (const auto& n : p.notes)
+                if (n.end >= from && n.end < to) noteOff (generated, 1, n.pitch, sampleOf (n.end));
+            for (const auto& n : p.notes)
+            {
+                if (n.start >= to) break;
+                if (n.start >= from) noteOn (generated, 1, n.pitch, n.velocity, sampleOf (n.start));
+            }
+            capturePpq = to;
+            done += count;
+        }
+        if (capturePpq >= p.lengthBeats - 1.0e-9)
+        {
+            // Back to the start of the selection
+            flushNotes (generated, jmin (done, numSamples - 1));
+            capturePpq = 0.0;
+        }
+    }
+    capture.playhead = capturePpq;
+}
+
+void SwellChordMotionProcessor::mixCaptureSource (AudioBuffer<float>& buffer, double startPpq)
+{
+    const auto* source = capturePlayback.source;
+    if (source == nullptr || capturePlayback.lengthBeats <= 0.0) return;
+    const double samplesPerBeat = 60.0 / capturePlayback.bpm * sr;
+    const int loop = jmax (1, (int) std::lround (capturePlayback.lengthBeats * samplesPerBeat));
+    int pos = (int) std::lround (startPpq * samplesPerBeat) % loop;
+    const float* src = source->getReadPointer (0);
+    for (int i = 0; i < buffer.getNumSamples(); ++i)
+    {
+        const float v = pos < source->getNumSamples() ? 0.8f * src[pos] : 0.0f;
+        for (int c = 0; c < buffer.getNumChannels(); ++c) buffer.addSample (c, i, v);
+        if (++pos >= loop) pos = 0;
+    }
+}
+
+String SwellChordMotionProcessor::applyCaptureChords()
+{
+    using namespace swell::capture;
+    const auto notes = capture.getNotes();
+    const double length = capture.getLengthBeats();
+    const auto key = detectKey (notes, length);
+    const auto prog = detectChords (notes, length, key);
+    if (prog.empty()) return {};
+
+    for (const auto& [id, value] : { std::pair<const char*, int> { "key", key.tonic }, std::pair<const char*, int> { "scale", key.minor ? 1 : 0 } })
+        if (auto* param = apvts.getParameter (id))
+        {
+            param->beginChangeGesture();
+            param->setValueNotifyingHost (param->convertTo0to1 ((float) value));   // keyNames 0-11 = pitch classes; scaleNames 0 Major, 1 Minor
+            param->endChangeGesture();
+        }
+    setProgression (prog);
+
+    StringArray names;
+    for (const auto& c : getProgression()) names.add (chordName (c));
+    return ChordEngine::keyNames[key.tonic] + " " + (key.minor ? swell::tr ("minor", "mineur", "menor") : swell::tr ("major", "majeur", "mayor"))
+           + ":  " + names.joinIntoString ("  ");
 }
 
 //==============================================================================
@@ -770,6 +909,7 @@ void SwellChordMotionProcessor::setStateInformation (const void* data, int sizeI
             ensureProgression();
             undoManager.clearUndoHistory();
             publishProgression();
+            capture.stateReplaced();
         }
     }
 }

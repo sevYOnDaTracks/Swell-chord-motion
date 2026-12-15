@@ -5,6 +5,7 @@
 #include "StyleEngine.h"
 #include "SwellSynth.h"
 #include "Progressions.h"
+#include "Capture/CaptureEngine.h"
 
 class SwellChordMotionProcessor : public juce::AudioProcessor,
                                   private juce::ValueTree::Listener
@@ -93,6 +94,13 @@ public:
     juce::UndoManager undoManager;
     juce::MidiKeyboardState keyboardState;
 
+    // CAPTURE: audio (dropped file or side-chain input) to notes, see Capture/CaptureEngine.h
+    swell::capture::CaptureEngine capture;
+    // Detects the key and the chords of the capture, sets KEY and SCALE and replaces the progression.
+    // Returns what was found ("A minor: Am F C G"), empty when there are no notes.
+    juce::String applyCaptureChords();
+    double getTempo() const { return hostSynced.load() ? currentBpm.load() : (double) bpmParam->load(); }
+
     std::atomic<int> currentChord { -1 };
     std::atomic<int> progressionVersion { 0 };
     std::atomic<double> currentBpm { 100.0 };
@@ -107,8 +115,9 @@ private:
     void publishProgression();
 
     void valueTreePropertyChanged (juce::ValueTree&, const juce::Identifier&) override;
-    void valueTreeChildAdded (juce::ValueTree&, juce::ValueTree&) override { publishProgression(); }
-    void valueTreeChildRemoved (juce::ValueTree&, juce::ValueTree&, int) override { publishProgression(); }
+    void valueTreeChildAdded (juce::ValueTree& parent, juce::ValueTree&) override { if (! isCapture (parent)) publishProgression(); }
+    void valueTreeChildRemoved (juce::ValueTree& parent, juce::ValueTree&, int) override { if (! isCapture (parent)) publishProgression(); }
+    static bool isCapture (const juce::ValueTree&);
     void valueTreeChildOrderChanged (juce::ValueTree&, int, int) override { publishProgression(); }
     void valueTreeRedirected (juce::ValueTree&) override { publishProgression(); }
 
@@ -141,6 +150,13 @@ private:
     ChordEngine::Progression previewProgression;
     bool previewOn = false;
     double previewPpq = 0.0;
+
+    // CAPTURE playback, audio thread
+    swell::capture::CaptureEngine::Playback capturePlayback;
+    double capturePpq = 0.0;
+    bool captureActive = false;
+    void playCapture (int numSamples);
+    void mixCaptureSource (juce::AudioBuffer<float>&, double startPpq);
 
     std::array<std::array<int, 128>, 2> noteCounts {};   // chords on channel 1, bass on channel 2
     std::vector<ChordEngine::NoteEvent> events;

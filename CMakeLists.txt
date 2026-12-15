@@ -4,7 +4,7 @@ cmake_minimum_required(VERSION 3.22)
 set(CMAKE_OSX_ARCHITECTURES "arm64;x86_64" CACHE STRING "")
 set(CMAKE_OSX_DEPLOYMENT_TARGET "11.0" CACHE STRING "")
 
-project(SwellChordMotion VERSION 1.6.0)
+project(SwellChordMotion VERSION 1.7.0)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -47,15 +47,25 @@ juce_add_plugin(SwellChordMotion
     IS_MIDI_EFFECT FALSE
     EDITOR_WANTS_KEYBOARD_FOCUS FALSE
     COPY_PLUGIN_AFTER_BUILD ${SWELL_COPY_AFTER_BUILD}
+    # CAPTURE records the audio input in the Standalone (macOS asks the user once)
+    MICROPHONE_PERMISSION_ENABLED TRUE
+    MICROPHONE_PERMISSION_TEXT "Swell Chord Motion records the audio input only when you press REC in CAPTURE, to turn it into MIDI notes."
     VST3_CATEGORIES Instrument Generator
     AU_MAIN_TYPE kAudioUnitType_MusicDevice)
 
+# CAPTURE: Spotify's Basic Pitch model (Apache-2.0, ThirdParty/basic-pitch) and its licence, shown in the app
 juce_add_binary_data(SwellChordMotionData SOURCES
-    Resources/chord_motion_icon.png)
+    Resources/chord_motion_icon.png
+    ThirdParty/basic-pitch/nmp.onnx
+    ThirdParty/basic-pitch/LICENSE)
 
 target_sources(SwellChordMotion PRIVATE
     Source/PluginProcessor.cpp
-    Source/PluginEditor.cpp Source/Licence/SwellLicence.cpp)
+    Source/PluginEditor.cpp Source/Licence/SwellLicence.cpp
+    Source/CapturePanel.cpp
+    Source/Capture/OnnxLite.cpp
+    Source/Capture/BasicPitch.cpp
+    Source/Capture/CaptureEngine.cpp)
 
 if(MSVC)
     target_compile_options(SwellChordMotion PRIVATE /utf-8)
@@ -64,6 +74,7 @@ endif()
 target_compile_definitions(SwellChordMotion PUBLIC
     JUCE_WEB_BROWSER=0
     JUCE_USE_CURL=0
+    JUCE_USE_MP3AUDIOFORMAT=1
     JUCE_VST3_CAN_REPLACE_VST2=0)
 
 target_link_libraries(SwellChordMotion
@@ -114,4 +125,13 @@ if(SWELL_BUILD_TESTS)
     target_compile_definitions(SwellVoicings PRIVATE
         $<TARGET_PROPERTY:SwellChordMotion,COMPILE_DEFINITIONS>)
     add_test(NAME Voicings COMMAND SwellVoicings)
+
+    # CAPTURE: transcription of a known synthetic audio, quantization, chords, MIDI drag, sample loading
+    add_executable(SwellCapture Tests/Capture.cpp)
+    target_link_libraries(SwellCapture PRIVATE SwellChordMotion)
+    target_include_directories(SwellCapture PRIVATE Source
+        $<TARGET_PROPERTY:SwellChordMotion,INCLUDE_DIRECTORIES>)
+    target_compile_definitions(SwellCapture PRIVATE
+        $<TARGET_PROPERTY:SwellChordMotion,COMPILE_DEFINITIONS>)
+    add_test(NAME Capture COMMAND SwellCapture)
 endif()
