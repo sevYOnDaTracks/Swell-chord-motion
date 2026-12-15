@@ -31,18 +31,16 @@ inline juce::Colour chordKey { 0xffff8c39 };
 inline juce::Colour bassKey  { 0xffffc14d };
 inline juce::Colour cursor   { 0xffff8c39 };
 
-// hueStep: how far the colour of a chord turns per fifth away from the tonic (see chordColour), chosen per theme
-// so that the 12 roots stay out of the yellow-green that looks muddy on dark surfaces
-struct Theme { const char* en; const char* fr; const char* es; juce::uint32 main, second; float hueStep; };
+struct Theme { const char* en; const char* fr; const char* es; juce::uint32 main, second; };
 inline const std::vector<Theme>& themes()
 {
     static const std::vector<Theme> list {
-        { "Swell Orange", "Orange Swell", "Naranja Swell", 0xffff8c39, 0xffffc14d, -0.055f },
-        { "Ocean Cyan",   "Cyan océan",   "Cian océano",   0xff22d3ee, 0xff6d8bff,  0.05f },
-        { "Ultra Violet", "Ultra violet", "Ultravioleta",  0xffa78bfa, 0xfff472b6,  0.034f },
-        { "Neon Pink",    "Rose néon",    "Rosa neón",     0xfff472b6, 0xffff8f6b, -0.05f },
-        { "Emerald",      "Émeraude",     "Esmeralda",     0xff34d399, 0xff7dd3fc,  0.05f },
-        { "Gold",         "Or",           "Oro",           0xfff5c542, 0xffff9d3d, -0.05f },
+        { "Swell Orange", "Orange Swell", "Naranja Swell", 0xffff8c39, 0xffffc14d },
+        { "Ocean Cyan",   "Cyan océan",   "Cian océano",   0xff22d3ee, 0xff6d8bff },
+        { "Ultra Violet", "Ultra violet", "Ultravioleta",  0xffa78bfa, 0xfff472b6 },
+        { "Neon Pink",    "Rose néon",    "Rosa neón",     0xfff472b6, 0xffff8f6b },
+        { "Emerald",      "Émeraude",     "Esmeralda",     0xff34d399, 0xff7dd3fc },
+        { "Gold",         "Or",           "Oro",           0xfff5c542, 0xffff9d3d },
     };
     return list;
 }
@@ -58,17 +56,6 @@ inline void applyTheme (int index)
     ++themeVersion;
 }
 
-// Colour of a chord from its root, in semitones above the tonic: the tonic takes the theme colour,
-// and the chords around it on the circle of fifths (V, ii, vi... on one side, IV, bVII, bIII... on the other)
-// drift step by step, so the palette and the progression read like a harmonic map
-inline juce::Colour chordColour (int semitonesFromTonic)
-{
-    // Position on the circle of fifths: I = 0, V = 1, ii = 2, vi = 3, iii = 4, vii = 5 ... IV = 11
-    const int fifths = (((semitonesFromTonic % 12) + 12) % 12 * 7) % 12;
-    float hue = accent.getHue() + (float) fifths * themes()[(size_t) themeIndex.load()].hueStep;
-    hue -= std::floor (hue);
-    return juce::Colour::fromHSV (hue, juce::jlimit (0.5f, 0.8f, accent.getSaturation() * 0.85f), 0.97f, 1.0f);
-}
 } // namespace SwellColours
 
 // The settings shared by every Swell Chord Motion window, whatever the project:

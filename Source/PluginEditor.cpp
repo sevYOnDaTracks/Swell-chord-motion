@@ -50,11 +50,7 @@ String beatsText (double beats)
     return std::abs (beats - std::round (beats)) < 1.0e-9 ? String ((int) std::round (beats)) : String (beats, 1);
 }
 
-// Colour of a chord of the progression or the palette, from its root in the current key
-Colour colourOf (const ChordEngine::ChordItem& c, int key)
-{
-    return chordColour (c.root - ChordEngine::keyPitch (key));
-}
+
 } // namespace
 
 //==============================================================================
@@ -108,18 +104,21 @@ void PaletteCell::paint (Graphics& g)
     }
     else
     {
-        // Dark glass tinted with the chord's colour, stronger on the row of triads
-        const auto base = (bold ? triadPad : pad).interpolatedWith (tint, bold ? 0.20f : 0.11f);
-        drawSurface (g, r, over ? base.brighter (0.12f) : base, 7.0f, tint.withAlpha (over ? 0.75f : (bold ? 0.38f : 0.2f)));
-        g.setColour (tint.withAlpha (bold ? 0.9f : 0.6f));
-        g.fillRoundedRectangle (r.withTrimmedLeft (10.0f).withTrimmedRight (10.0f).removeFromBottom (2.5f).translated (0.0f, -3.0f), 1.25f);
+        // Graphite, the theme colour only where it helps: hover, and a thin line under the triads
+        const auto base = bold ? triadPad : pad;
+        drawSurface (g, r, over ? base.brighter (0.12f) : base, 7.0f, over ? tint.withAlpha (0.7f) : border.withAlpha (bold ? 0.9f : 0.6f));
+        if (bold)
+        {
+            g.setColour (tint.withAlpha (0.45f));
+            g.fillRoundedRectangle (r.withTrimmedLeft (14.0f).withTrimmedRight (14.0f).removeFromBottom (2.0f).translated (0.0f, -3.0f), 1.0f);
+        }
     }
     g.setColour (pressed ? backgroundLow : (bold ? text : text.withAlpha (0.82f)));
     g.setFont (swellFont (bold ? 19.0f : 16.0f, bold));
     g.drawFittedText (name, getLocalBounds().reduced (2, 0), Justification::centred, 1);
     if (degree.isNotEmpty())
     {
-        g.setColour (pressed ? backgroundLow.withAlpha (0.75f) : tint.withAlpha (0.95f));
+        g.setColour (pressed ? backgroundLow.withAlpha (0.75f) : tint.withAlpha (bold ? 0.85f : 0.6f));
         g.setFont (swellFont (10.5f, true));
         g.drawText (degree, getLocalBounds().reduced (8, 5), Justification::topLeft);
     }
@@ -277,7 +276,7 @@ void ProgressionLane::paint (Graphics& g)
     {
         const auto r = blockBounds (i);
         const auto& chord = items[(size_t) i];
-        const auto colour = colourOf (chord, v.key);
+        const auto colour = accent;
         const bool isPlaying = i == playing, isSelected = i == selected;
 
         juce::Path shape;
@@ -289,7 +288,7 @@ void ProgressionLane::paint (Graphics& g)
         }
         else
         {
-            const auto base = triadPad.interpolatedWith (colour, 0.3f);
+            const auto base = triadPad.interpolatedWith (colour, 0.06f);
             g.setGradientFill (ColourGradient (base.brighter (0.1f), 0.0f, r.getY(), base.darker (0.15f), 0.0f, r.getBottom(), false));
         }
         g.fillPath (shape);
@@ -302,11 +301,11 @@ void ProgressionLane::paint (Graphics& g)
             g.fillRect (r.withHeight (3.0f));
             g.restoreState();
         }
-        g.setColour (isSelected ? text : colour.withAlpha (isPlaying ? 0.0f : 0.45f));
+        g.setColour (isSelected ? text : border.withAlpha (isPlaying ? 0.0f : 0.9f));
         g.drawRoundedRectangle (r.reduced (isSelected ? 1.0f : 0.5f), 7.0f, isSelected ? 2.0f : 1.0f);
 
         // One tick per beat along the bottom edge
-        g.setColour (isPlaying ? backgroundLow.withAlpha (0.4f) : colour.withAlpha (0.55f));
+        g.setColour (isPlaying ? backgroundLow.withAlpha (0.4f) : colour.withAlpha (0.35f));
         for (int beat = 1; beat < chord.beats; ++beat)
             g.fillRect (r.getX() + (float) beat * ppb - 0.5f, r.getBottom() - 7.0f, 1.0f, 5.0f);
 
@@ -322,7 +321,7 @@ void ProgressionLane::paint (Graphics& g)
         if (r.getWidth() > 34.0f)
         {
             g.setFont (swellFont (10.5f, true));
-            g.setColour (isPlaying ? backgroundLow.withAlpha (0.75f) : colour.brighter (0.25f));
+            g.setColour (isPlaying ? backgroundLow.withAlpha (0.75f) : colour.withAlpha (0.85f));
             g.drawText (tag, r.toNearestInt().reduced (7, 5), Justification::topLeft);
             g.setColour (isPlaying ? backgroundLow.withAlpha (0.6f) : dim.withAlpha (0.75f));
             g.drawText (beatsText (chord.beats), r.toNearestInt().reduced (7, 9), Justification::bottomRight);
@@ -1224,7 +1223,7 @@ void SwellChordMotionEditor::refreshPalette()
             const auto c = ChordEngine::paletteChord (key, scale, degree, row);
             cells[(size_t) (row * 7 + degree)]->setChord (c, c ? ChordEngine::chordName (*c, key, scale) : String(),
                                                           c ? ChordEngine::romanNumeral (*c, key, scale) : String(),
-                                                          c ? colourOf (*c, key) : Colour());
+                                                          accent);
         }
 
     paletteTitle = swell::tr ("Chords in ", "Accords en ", "Acordes en ") + ChordEngine::keyNames[key] + " " + DisplayNames::scaleName (ChordEngine::scaleNames[scale]);
