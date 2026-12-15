@@ -119,7 +119,7 @@ inline std::optional<ChordEngine::ChordItem> parseToken (const juce::String& tok
 
     for (const auto& q : ChordEngine::qualities())
         if (suffix == q.suffix)
-            return ChordEngine::ChordItem { ((tonicPitch + step + shift) % 12 + 12) % 12, q.intervals, juce::jlimit (1, 16, beats), q.suffix };
+            return ChordEngine::ChordItem { ((tonicPitch + step + shift) % 12 + 12) % 12, q.intervals, ChordEngine::snapBeats ((double) beats), q.suffix };
     return std::nullopt;
 }
 

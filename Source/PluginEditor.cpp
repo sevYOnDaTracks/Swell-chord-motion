@@ -24,7 +24,7 @@ std::optional<ChordEngine::ChordItem> parseChord (const String& description)
 
     ChordEngine::ChordItem c;
     c.root = parts[1].getIntValue();
-    c.beats = parts[3].getIntValue();
+    c.beats = ChordEngine::snapBeats (parts[3].getDoubleValue());
     if (parts.size() == 5) c.symbol = parts[4];
     for (const auto& s : StringArray::fromTokens (parts[2], ",", {}))
         c.intervals.push_back (s.getIntValue());
@@ -40,9 +40,20 @@ void showExportError()
 
 String idleHint()
 {
-    return swell::tr ("Scroll for later beats  -  Point to a note for velocity",
-                      "Fais défiler pour les temps suivants  -  Survole une note pour sa vélocité",
-                      "Desplázate para ver los tiempos siguientes  -  Pasa sobre una nota para ver su velocidad");
+    return swell::tr ("Scroll for later beats  -  Click a note to delete it",
+                      "Fais défiler pour les temps suivants  -  Clique sur une note pour la supprimer",
+                      "Desplázate para ver los tiempos siguientes  -  Haz clic en una nota para borrarla");
+}
+
+String beatsText (double beats)
+{
+    return std::abs (beats - std::round (beats)) < 1.0e-9 ? String ((int) std::round (beats)) : String (beats, 1);
+}
+
+// Colour of a chord of the progression or the palette, from its root in the current key
+Colour colourOf (const ChordEngine::ChordItem& c, int key)
+{
+    return chordColour (c.root - ChordEngine::keyPitch (key));
 }
 } // namespace
 
@@ -61,14 +72,18 @@ void ChordPreview::stop()
 }
 
 //==============================================================================
-void PaletteCell::setChord (std::optional<ChordEngine::ChordItem> c, const String& chordName, const String& chordDegree)
+void PaletteCell::setChord (std::optional<ChordEngine::ChordItem> c, const String& chordName, const String& chordDegree, Colour chordTint)
 {
     release();
     chord = std::move (c);
     name = chordName;
     degree = chordDegree;
+    tint = chordTint;
     setTitle (name);
-    setMouseCursor (chord ? MouseCursor::PointingHandCursor : MouseCursor::NormalCursor);
+    setMouseCursor (chord ? MouseCursor::DraggingHandCursor : MouseCursor::NormalCursor);
+    setTooltip (chord ? swell::tr ("Click to hear, drag into the progression to add",
+                                   "Clique pour écouter, glisse dans la progression pour ajouter",
+                                   "Haz clic para escuchar, arrástralo a la progresión para añadirlo") : String());
     repaint();
 }
 
@@ -82,19 +97,31 @@ void PaletteCell::paint (Graphics& g)
         g.fillRoundedRectangle (r, 5.0f);
         return;
     }
-    const auto face = pressed ? activePad : (bold ? triadPad : pad);
-    g.setColour (isMouseOver() ? face.brighter (0.09f) : face);
-    g.fillRoundedRectangle (r, 5.0f);
-    g.setColour (pressed ? accent : (bold ? border.brighter (0.12f) : border.withAlpha (0.60f)));
-    g.drawRoundedRectangle (r, 5.0f, 1.0f);
-    g.setColour (pressed ? background : (bold ? text : dim.brighter (0.16f)));
+    const bool over = isMouseOver();
+    if (pressed)
+    {
+        juce::Path shape;
+        shape.addRoundedRectangle (r, 7.0f);
+        DropShadow (tint.withAlpha (0.55f), 12, {}).drawForPath (g, shape);
+        g.setGradientFill (ColourGradient (tint.brighter (0.15f), 0.0f, r.getY(), tint.darker (0.15f), 0.0f, r.getBottom(), false));
+        g.fillRoundedRectangle (r, 7.0f);
+    }
+    else
+    {
+        // Dark glass tinted with the chord's colour, stronger on the row of triads
+        const auto base = (bold ? triadPad : pad).interpolatedWith (tint, bold ? 0.20f : 0.11f);
+        drawSurface (g, r, over ? base.brighter (0.12f) : base, 7.0f, tint.withAlpha (over ? 0.75f : (bold ? 0.38f : 0.2f)));
+        g.setColour (tint.withAlpha (bold ? 0.9f : 0.6f));
+        g.fillRoundedRectangle (r.withTrimmedLeft (10.0f).withTrimmedRight (10.0f).removeFromBottom (2.5f).translated (0.0f, -3.0f), 1.25f);
+    }
+    g.setColour (pressed ? backgroundLow : (bold ? text : text.withAlpha (0.82f)));
     g.setFont (swellFont (bold ? 19.0f : 16.0f, bold));
     g.drawFittedText (name, getLocalBounds().reduced (2, 0), Justification::centred, 1);
     if (degree.isNotEmpty())
     {
-        g.setColour (pressed ? background.withAlpha (0.7f) : dim.withAlpha (0.75f));
+        g.setColour (pressed ? backgroundLow.withAlpha (0.75f) : tint.withAlpha (0.95f));
         g.setFont (swellFont (10.5f, true));
-        g.drawText (degree, getLocalBounds().reduced (7, 4), Justification::topLeft);
+        g.drawText (degree, getLocalBounds().reduced (8, 5), Justification::topLeft);
     }
 }
 
@@ -139,11 +166,6 @@ void PaletteCell::mouseDrag (const MouseEvent& e)
     }
 }
 
-void PaletteCell::mouseDoubleClick (const MouseEvent&)
-{
-    if (chord && onAdd)
-        onAdd (*chord);
-}
 
 //==============================================================================
 ProgressionLane::ProgressionLane (SwellChordMotionProcessor& p) : proc (p), preview (p)
@@ -172,6 +194,8 @@ void ProgressionLane::setPlaying (int index)
 
 float ProgressionLane::pixelsPerBeat() const
 {
+    if (frozenPixelsPerBeat > 0.0f)
+        return frozenPixelsPerBeat;
     const float total = (float) jmax (16.0, ChordEngine::totalBeats (items));
     return ((float) getWidth() - 8.0f) / (total + 4.0f);
 }
@@ -190,6 +214,17 @@ int ProgressionLane::blockAt (Point<float> pos) const
     for (int i = 0; i < (int) items.size(); ++i)
         if (blockBounds (i).contains (pos))
             return i;
+    return -1;
+}
+
+int ProgressionLane::edgeAt (Point<float> pos) const
+{
+    for (int i = 0; i < (int) items.size(); ++i)
+    {
+        const auto r = blockBounds (i);
+        if (pos.y >= r.getY() && pos.y <= r.getBottom() && std::abs (pos.x - (r.getRight() + 1.5f)) <= 6.0f)
+            return i;
+    }
     return -1;
 }
 
@@ -215,49 +250,91 @@ void ProgressionLane::select (int index)
 void ProgressionLane::paint (Graphics& g)
 {
     const auto b = getLocalBounds().toFloat();
-    g.setColour (control);
-    g.fillRoundedRectangle (b, 8.0f);
+    g.setGradientFill (ColourGradient (backgroundLow, 0.0f, 0.0f, control, 0.0f, b.getBottom(), false));
+    g.fillRoundedRectangle (b, 9.0f);
     g.setColour (border);
-    g.drawRoundedRectangle (b.reduced (0.5f), 8.0f, 1.0f);
+    g.drawRoundedRectangle (b.reduced (0.5f), 9.0f, 1.0f);
+
+    // Beat grid behind the chords
+    const float ppb = pixelsPerBeat();
+    for (int beat = 0; 4.0f + (float) beat * ppb < b.getRight() - 4.0f; ++beat)
+    {
+        g.setColour (Colours::white.withAlpha (beat % 4 == 0 ? 0.07f : 0.03f));
+        g.fillRect (4.0f + (float) beat * ppb - 1.0f, 6.0f, 1.0f, b.getHeight() - 12.0f);
+    }
 
     if (items.empty())
     {
         g.setColour (dim);
         g.setFont (swellFont (13.0f));
-        g.drawText (swell::tr ("Drag chords here (or double-click a chord)",
-                               "Glisse des accords ici (ou double-clique sur un accord)",
-                               "Arrastra acordes aquí (o haz doble clic en un acorde)"), b, Justification::centred);
+        g.drawText (swell::tr ("Drag chords from the palette here",
+                               "Glisse ici des accords de la palette",
+                               "Arrastra aquí acordes de la paleta"), b, Justification::centred);
     }
 
+    const auto v = proc.getVoicing();
     for (int i = 0; i < (int) items.size(); ++i)
     {
         const auto r = blockBounds (i);
-        const bool atCursor = i == (playing >= 0 ? playing : selected);
+        const auto& chord = items[(size_t) i];
+        const auto colour = colourOf (chord, v.key);
+        const bool isPlaying = i == playing, isSelected = i == selected;
 
-        g.setColour (atCursor ? SwellColours::cursor : triadPad);
-        g.fillRoundedRectangle (r, 5.0f);
+        juce::Path shape;
+        shape.addRoundedRectangle (r, 7.0f);
+        if (isPlaying)
+        {
+            DropShadow (colour.withAlpha (0.6f), 14, {}).drawForPath (g, shape);
+            g.setGradientFill (ColourGradient (colour.brighter (0.12f), 0.0f, r.getY(), colour.darker (0.18f), 0.0f, r.getBottom(), false));
+        }
+        else
+        {
+            const auto base = triadPad.interpolatedWith (colour, 0.3f);
+            g.setGradientFill (ColourGradient (base.brighter (0.1f), 0.0f, r.getY(), base.darker (0.15f), 0.0f, r.getBottom(), false));
+        }
+        g.fillPath (shape);
+        // Colour strip on top, like a clip in a DAW
+        if (! isPlaying)
+        {
+            g.saveState();
+            g.reduceClipRegion (shape);
+            g.setColour (colour);
+            g.fillRect (r.withHeight (3.0f));
+            g.restoreState();
+        }
+        g.setColour (isSelected ? text : colour.withAlpha (isPlaying ? 0.0f : 0.45f));
+        g.drawRoundedRectangle (r.reduced (isSelected ? 1.0f : 0.5f), 7.0f, isSelected ? 2.0f : 1.0f);
 
         // One tick per beat along the bottom edge
-        g.setColour (atCursor ? background.withAlpha (0.42f) : accent.withAlpha (0.5f));
-        const float ppb = pixelsPerBeat();
-        for (int beat = 1; beat < items[(size_t) i].beats; ++beat)
+        g.setColour (isPlaying ? backgroundLow.withAlpha (0.4f) : colour.withAlpha (0.55f));
+        for (int beat = 1; beat < chord.beats; ++beat)
             g.fillRect (r.getX() + (float) beat * ppb - 0.5f, r.getBottom() - 7.0f, 1.0f, 5.0f);
 
-        const auto& chord = items[(size_t) i];
-        g.setColour (atCursor ? background : text);
-        g.setFont (swellFont (17.0f, atCursor));
-        g.drawFittedText (proc.chordName (chord), r.toNearestInt().reduced (2, 0), Justification::centred, 1);
+        const auto ink = isPlaying ? backgroundLow : text;
+        g.setColour (ink);
+        g.setFont (swellFont (r.getWidth() < 60.0f ? 14.0f : 17.0f, true));
+        g.drawFittedText (proc.chordName (chord), r.toNearestInt().reduced (3, 0), Justification::centred, 1);
 
-        // Degree in the key, and the chord's own inversion / octave
-        const auto v = proc.getVoicing();
+        // Degree in the key and the chord's own inversion / octave (top), length (bottom right)
         String tag = ChordEngine::romanNumeral (chord, v.key, v.scale);
-        if (chord.inversion > 0) tag << "  " << String (chord.inversion) << swell::tr ("inv", "renv", "inv");
-        if (chord.octave != 0) tag << "  " << (chord.octave > 0 ? "+8va" : "-8va");
-        if (tag.isNotEmpty() && r.getWidth() > 34.0f)
+        if (chord.inversion > 0) tag << "  " << swell::tr ("inv", "renv", "inv") << " " << String (chord.inversion);
+        if (chord.octave != 0) tag << "  " << (chord.octave > 0 ? "+" : "") << String (chord.octave) << " oct";
+        if (r.getWidth() > 34.0f)
         {
-            g.setColour (atCursor ? background.withAlpha (0.7f) : dim.withAlpha (0.8f));
             g.setFont (swellFont (10.5f, true));
-            g.drawText (tag, r.toNearestInt().reduced (7, 4), Justification::topLeft);
+            g.setColour (isPlaying ? backgroundLow.withAlpha (0.75f) : colour.brighter (0.25f));
+            g.drawText (tag, r.toNearestInt().reduced (7, 5), Justification::topLeft);
+            g.setColour (isPlaying ? backgroundLow.withAlpha (0.6f) : dim.withAlpha (0.75f));
+            g.drawText (beatsText (chord.beats), r.toNearestInt().reduced (7, 9), Justification::bottomRight);
+        }
+
+        // Grip on the right edge: drag it to change the length
+        if (i == hoverEdge || i == resizing)
+        {
+            g.setColour (isPlaying ? backgroundLow : text);
+            const float x = r.getRight() - 5.0f, y = r.getCentreY();
+            g.fillRoundedRectangle (x - 2.0f, y - 9.0f, 1.5f, 18.0f, 0.75f);
+            g.fillRoundedRectangle (x + 1.0f, y - 9.0f, 1.5f, 18.0f, 0.75f);
         }
     }
 
@@ -265,14 +342,45 @@ void ProgressionLane::paint (Graphics& g)
     {
         const float x = insertMarker < (int) items.size() ? blockBounds (insertMarker).getX() - 2.0f
                                                           : (items.empty() ? 8.0f : blockBounds ((int) items.size() - 1).getRight() + 1.0f);
-        g.setColour (text);
+        g.setColour (accent);
         g.fillRoundedRectangle (x - 1.5f, 4.0f, 3.0f, b.getHeight() - 8.0f, 1.5f);
+    }
+}
+
+void ProgressionLane::mouseMove (const MouseEvent& e)
+{
+    const int edge = edgeAt (e.position);
+    if (edge != hoverEdge)
+    {
+        hoverEdge = edge;
+        repaint();
+    }
+    setMouseCursor (edge >= 0 ? MouseCursor::LeftRightResizeCursor
+                              : (blockAt (e.position) >= 0 ? MouseCursor::PointingHandCursor : MouseCursor::NormalCursor));
+}
+
+void ProgressionLane::mouseExit (const MouseEvent&)
+{
+    if (hoverEdge >= 0 && resizing < 0)
+    {
+        hoverEdge = -1;
+        repaint();
     }
 }
 
 void ProgressionLane::mouseDown (const MouseEvent& e)
 {
     grabKeyboardFocus();
+    if (const int edge = edgeAt (e.position); edge >= 0 && ! e.mods.isPopupMenu())
+    {
+        // Resize by the right edge, by half beats
+        resizing = edge;
+        resizeStartBeats = items[(size_t) edge].beats;
+        frozenPixelsPerBeat = pixelsPerBeat();
+        select (edge);
+        return;
+    }
+
     const int index = blockAt (e.position);
     select (index);
 
@@ -288,10 +396,31 @@ void ProgressionLane::mouseDown (const MouseEvent& e)
 void ProgressionLane::mouseUp (const MouseEvent&)
 {
     preview.stop();
+    if (resizing >= 0)
+    {
+        const int index = resizing;
+        const double beats = items[(size_t) index].beats;
+        resizing = -1;
+        frozenPixelsPerBeat = 0.0f;
+        if (std::abs (beats - resizeStartBeats) > 1.0e-9)
+            proc.setChordBeats (index, beats);   // one undo step for the whole drag
+        refresh();
+    }
 }
 
 void ProgressionLane::mouseDrag (const MouseEvent& e)
 {
+    if (resizing >= 0)
+    {
+        const double beats = ChordEngine::snapBeats (resizeStartBeats + (double) e.getDistanceFromDragStartX() / (double) frozenPixelsPerBeat);
+        if (std::abs (beats - items[(size_t) resizing].beats) > 1.0e-9)
+        {
+            items[(size_t) resizing].beats = beats;
+            repaint();
+        }
+        return;
+    }
+
     if (selected < 0 || e.mods.isPopupMenu() || e.getDistanceFromDragStart() < 6)
         return;
 
@@ -327,8 +456,9 @@ bool ProgressionLane::keyPressed (const KeyPress& key)
 void ProgressionLane::showMenu (int index)
 {
     PopupMenu durations;
-    for (int beats : { 1, 2, 3, 4, 6, 8, 12, 16 })
-        durations.addItem (100 + beats, String (beats) + (beats == 1 ? swell::tr (" beat", " temps", " tiempo") : swell::tr (" beats", " temps", " tiempos")), true, items[(size_t) index].beats == beats);
+    for (double beats : { 0.5, 1.0, 1.5, 2.0, 2.5, 3.0, 4.0, 6.0, 8.0, 12.0, 16.0 })
+        durations.addItem (100 + (int) (beats * 2.0), beatsText (beats) + (beats <= 1.0 ? swell::tr (" beat", " temps", " tiempo") : swell::tr (" beats", " temps", " tiempos")),
+                           true, std::abs (items[(size_t) index].beats - beats) < 1.0e-9);
 
     const auto v = proc.getVoicing();
     const auto& chord = items[(size_t) index];
@@ -362,9 +492,8 @@ void ProgressionLane::showMenu (int index)
                                                                 ".\xc2\xaa inversi\xc3\xb3n"), true, chord.inversion == inv);
     menu.addSubMenu (swell::tr ("Inversion", "Renversement", "Inversi\xc3\xb3n"), inversions);
     PopupMenu octaves;
-    octaves.addItem (500, swell::tr ("Octave down", "Octave en dessous", "Octava abajo"), true, chord.octave == -1);
-    octaves.addItem (501, swell::tr ("Normal", "Normale", "Normal"), true, chord.octave == 0);
-    octaves.addItem (502, swell::tr ("Octave up", "Octave au-dessus", "Octava arriba"), true, chord.octave == 1);
+    for (int oct = -2; oct <= 2; ++oct)
+        octaves.addItem (502 + oct, oct == 0 ? swell::tr ("Normal", "Normale", "Normal") : (oct > 0 ? "+" : "") + String (oct) + " octave", true, chord.octave == oct);
     menu.addSubMenu (swell::tr ("Octave", "Octave", "Octava"), octaves);
     menu.addItem (1, swell::tr ("Duplicate", "Dupliquer", "Duplicar"));
     menu.addItem (2, swell::tr ("Delete", "Supprimer", "Eliminar"));
@@ -382,12 +511,14 @@ void ProgressionLane::showMenu (int index)
         {
             auto chordToEdit = items[(size_t) index];
             chordToEdit.inversion = result - 400;
+            chordToEdit.muted.clear();   // other notes now: the deleted ones would not match
             proc.replaceChord (index, chordToEdit);
         }
-        else if (result >= 500 && result <= 502)
+        else if (result >= 500 && result <= 504)
         {
             auto chordToEdit = items[(size_t) index];
-            chordToEdit.octave = result - 501;
+            chordToEdit.octave = result - 502;
+            chordToEdit.muted.clear();
             proc.replaceChord (index, chordToEdit);
         }
         else if (isPositiveAndBelow (result - 300, (int) ChordEngine::qualities().size()))
@@ -396,16 +527,18 @@ void ProgressionLane::showMenu (int index)
             const auto& quality = ChordEngine::qualities()[(size_t) result - 300];
             chordToEdit.intervals = quality.intervals;
             chordToEdit.symbol = quality.suffix;
+            chordToEdit.muted.clear();
             proc.replaceChord (index, chordToEdit);
         }
         else if (isPositiveAndBelow (result - 200, 12))
         {
             auto chordToEdit = items[(size_t) index];
             chordToEdit.root = result - 200;
+            chordToEdit.muted.clear();
             proc.replaceChord (index, chordToEdit);
         }
         else if (result > 100)
-            proc.setChordBeats (index, result - 100);
+            proc.setChordBeats (index, (result - 100) / 2.0);
     });
 }
 
@@ -454,14 +587,85 @@ void ProgressionLane::itemDropped (const SourceDetails& details)
 }
 
 //==============================================================================
+Rectangle<float> ValueStepper::minusArea() const
+{
+    const auto r = getLocalBounds().toFloat();
+    return { r.getRight() - 78.0f, r.getY() + 3.0f, 22.0f, r.getHeight() - 6.0f };
+}
+
+Rectangle<float> ValueStepper::plusArea() const
+{
+    const auto r = getLocalBounds().toFloat();
+    return { r.getRight() - 25.0f, r.getY() + 3.0f, 22.0f, r.getHeight() - 6.0f };
+}
+
+int ValueStepper::zoneAt (float x) const
+{
+    if (x >= minusArea().getX() - 2.0f && x <= minusArea().getRight() + 2.0f) return -1;
+    if (x >= plusArea().getX() - 2.0f) return 1;
+    return 0;
+}
+
+void ValueStepper::paint (Graphics& g)
+{
+    const auto r = getLocalBounds().toFloat().reduced (0.5f);
+    const bool on = isEnabled();
+    drawSurface (g, r, control, 7.0f, border);
+    g.setFont (swellFont (10.5f, true));
+    g.setColour (dim.withAlpha (on ? 1.0f : 0.4f));
+    g.drawText (caption, r.withTrimmedLeft (9.0f).withRight (minusArea().getX() - 2.0f), Justification::centredLeft);
+
+    for (int zone : { -1, 1 })
+    {
+        const auto area = zone < 0 ? minusArea() : plusArea();
+        if (on && hover == zone)
+        {
+            g.setColour (accent.withAlpha (0.22f));
+            g.fillRoundedRectangle (area, 5.0f);
+        }
+        g.setColour (on ? (hover == zone ? accent : text) : dim.withAlpha (0.3f));
+        const auto c = area.getCentre();
+        g.fillRoundedRectangle (c.x - 4.5f, c.y - 0.9f, 9.0f, 1.8f, 0.9f);
+        if (zone > 0)
+            g.fillRoundedRectangle (c.x - 0.9f, c.y - 4.5f, 1.8f, 9.0f, 0.9f);
+    }
+    g.setColour (on ? accent.brighter (0.2f) : dim.withAlpha (0.3f));
+    g.setFont (swellFont (13.5f, true));
+    g.drawText (on ? value : String ("-"), Rectangle<float> (minusArea().getRight(), r.getY(), plusArea().getX() - minusArea().getRight(), r.getHeight()),
+                Justification::centred);
+}
+
+void ValueStepper::mouseDown (const MouseEvent& e)
+{
+    const int zone = zoneAt (e.position.x);
+    if (zone != 0 && onStep && isEnabled())
+        onStep (zone);
+}
+
+void ValueStepper::mouseWheelMove (const MouseEvent&, const MouseWheelDetails& w)
+{
+    wheel += w.deltaY;
+    if (std::abs (wheel) >= 0.12f && onStep && isEnabled())
+    {
+        onStep (wheel > 0.0f ? 1 : -1);
+        wheel = 0.0f;
+    }
+}
+
+//==============================================================================
 void MidiDragButton::paint (Graphics& g)
 {
     const auto r = getLocalBounds().toFloat().reduced (0.5f);
-    g.setColour (isMouseOverOrDragging() ? orange.brighter (0.12f) : orange);
-    g.fillRoundedRectangle (r, 6.0f);
-    g.setColour (accent.withAlpha (0.82f));
-    g.drawRoundedRectangle (r, 6.0f, 1.0f);
-    g.setColour (background);
+    juce::Path shape;
+    shape.addRoundedRectangle (r.reduced (1.0f), 7.0f);
+    if (isEnabled())
+        DropShadow (accent.withAlpha (isMouseOverOrDragging() ? 0.55f : 0.3f), 12, {}).drawForPath (g, shape);
+    g.setGradientFill (themeGradient (r, isEnabled() ? 1.0f : 0.35f));
+    g.fillRoundedRectangle (r, 7.0f);
+    g.setGradientFill (ColourGradient (Colours::white.withAlpha (isMouseOverOrDragging() ? 0.3f : 0.2f), 0.0f, r.getY(),
+                                       Colours::transparentWhite, 0.0f, r.getCentreY(), false));
+    g.fillRoundedRectangle (r.reduced (1.0f), 6.0f);
+    g.setColour (backgroundLow);
     g.setFont (swellFont (13.0f, true));
     using Content = SwellChordMotionProcessor::MidiContent;
     const auto content = proc.getDragContent();
@@ -523,29 +727,29 @@ void ResultRoll::refresh()
     if (stamp == signature) return;
     signature = stamp;
     notes.clear();
+    hovered = -1;
     low = 127;
     high = 0;
-    length = 0;
-    MemoryOutputStream bytes;
-    if (proc.writeMidiTo (bytes))
+    // The loop as dropped in the DAW, plus the deleted notes (drawn as ghosts, a click brings them back)
+    const auto prog = proc.getProgression();
+    length = prog.empty() ? 0.0 : ChordEngine::loopLength (prog, proc.getChoice ("style"));
+    const auto events = proc.renderLoop (nullptr, true);
+    std::map<std::pair<int, int>, std::vector<size_t>> open;   // (channel, pitch) -> notes waiting for their end
+    for (const auto& e : events)
     {
-        MemoryInputStream stream (bytes.getData(), bytes.getDataSize(), false);
-        MidiFile midi;
-        if (midi.readFrom (stream) && midi.getNumTracks() > 0)
+        if (e.kind != ChordEngine::NoteEvent::noteEvent) continue;
+        auto& waiting = open[{ e.channel, e.note }];
+        if (e.on)
         {
-            auto* track = midi.getTrack (0);
-            const double ppq = midi.getTimeFormat();
-            length = track->getEndTime() / ppq;
-            for (auto* evt : *track)
-            {
-                const auto& msg = evt->message;
-                if (! msg.isNoteOn() || evt->noteOffObject == nullptr) continue;
-                const int pitch = msg.getNoteNumber();
-                notes.push_back ({ msg.getTimeStamp() / ppq, evt->noteOffObject->message.getTimeStamp() / ppq,
-                                   pitch, msg.getVelocity(), msg.getChannel() });
-                low = jmin (low, pitch);
-                high = jmax (high, pitch);
-            }
+            waiting.push_back (notes.size());
+            notes.push_back ({ e.ppq, length, e.note, e.value, e.channel, e.chord, e.key, e.muted });
+            low = jmin (low, e.note);
+            high = jmax (high, e.note);
+        }
+        else if (! waiting.empty())
+        {
+            notes[waiting.front()].end = e.ppq;
+            waiting.erase (waiting.begin());
         }
     }
     low = jlimit (0, 125, low - 1);
@@ -566,7 +770,8 @@ Rectangle<float> ResultRoll::boundsFor (const Note& note) const
 
 void ResultRoll::paint (Graphics& g)
 {
-    g.fillAll (control);
+    g.setGradientFill (ColourGradient (backgroundLow, 0.0f, 0.0f, control, 0.0f, (float) getHeight(), false));
+    g.fillAll();
     g.setColour (border);
     const float w = (float) (getWidth() - 38) / (float) (high - low + 1);
     for (int p = low; p <= high; ++p)
@@ -582,36 +787,89 @@ void ResultRoll::paint (Graphics& g)
     }
     g.setFont (swellFont (11.0f, true));
     const auto voicing = proc.getVoicing();
-    for (const auto& note : notes)
+    for (int i = 0; i < (int) notes.size(); ++i)
     {
+        const auto& note = notes[(size_t) i];
         auto r = boundsFor (note);
         if (r.getBottom() <= 0 || r.getY() >= (float) getHeight()) continue;
         const Colour ink = note.channel == 1 ? chordKey : bassKey;
-        g.setColour (ink.withAlpha (0.35f + 0.6f * (float) note.velocity / 127.0f));
-        g.fillRect (r);
-        g.setColour (Colours::black);
+        const bool over = i == hovered;
+        if (note.muted)
+        {
+            // Deleted: a dashed ghost, click to bring it back
+            const float dashes[] { 3.0f, 3.0f };
+            Path outline;
+            outline.addRoundedRectangle (r.reduced (0.5f), 2.0f);
+            Path dashed;
+            PathStrokeType (1.0f).createDashedStroke (dashed, outline, dashes, 2);
+            g.setColour (ink.withAlpha (over ? 0.9f : 0.35f));
+            g.fillPath (dashed);
+            continue;
+        }
+        g.setGradientFill (ColourGradient (ink.withAlpha (0.45f + 0.55f * (float) note.velocity / 127.0f), 0.0f, r.getY(),
+                                           ink.darker (0.3f).withAlpha (0.45f + 0.55f * (float) note.velocity / 127.0f), 0.0f, r.getBottom(), false));
+        g.fillRoundedRectangle (r, 2.0f);
+        if (over)
+        {
+            // About to be deleted
+            g.setColour (Colour (0xffff5a5f));
+            g.drawRoundedRectangle (r.expanded (1.0f), 2.5f, 2.0f);
+        }
+        g.setColour (backgroundLow);
         g.drawFittedText (ChordEngine::noteName (note.pitch, voicing.key, voicing.scale),
                           r.toNearestInt().withHeight (jmin (14, (int) r.getHeight())), Justification::centred, 1);
     }
 }
 
+int ResultRoll::noteAt (Point<float> pos) const
+{
+    for (int i = (int) notes.size(); --i >= 0;)
+        if (boundsFor (notes[(size_t) i]).expanded (1.0f).contains (pos))
+            return i;
+    return -1;
+}
+
+void ResultRoll::mouseDown (const MouseEvent& e)
+{
+    const int i = noteAt (e.position);
+    if (i < 0 || notes[(size_t) i].chord < 0)
+        return;
+    const auto& note = notes[(size_t) i];
+    proc.toggleNote (note.chord, note.key);   // one undo step: Cmd+Z brings it back too
+}
+
 void ResultRoll::mouseMove (const MouseEvent& e)
 {
-    for (const auto& note : notes)
-        if (boundsFor (note).contains (e.position))
-        {
-            const auto v = proc.getVoicing();
-            selection = (note.channel == 1 ? swell::tr ("Chord", "Accord", "Acorde") : swell::tr ("Bass", "Basse", "Bajo")) + "   "
-                        + ChordEngine::noteName (note.pitch, v.key, v.scale) + String (note.pitch / 12 - 1)
-                        + "   -   " + swell::tr ("Velocity ", "Vélocité ", "Velocidad ") + String (note.velocity);
-            getParentComponent()->repaint();
-            return;
-        }
+    const int i = noteAt (e.position);
+    if (i != hovered)
+    {
+        hovered = i;
+        repaint();
+    }
+    if (i >= 0)
+    {
+        const auto& note = notes[(size_t) i];
+        const auto v = proc.getVoicing();
+        selection = (note.channel == 1 ? swell::tr ("Chord", "Accord", "Acorde") : swell::tr ("Bass", "Basse", "Bajo")) + "   "
+                    + ChordEngine::noteName (note.pitch, v.key, v.scale) + String (note.pitch / 12 - 1) + "   -   "
+                    + (note.muted ? swell::tr ("deleted, click to bring it back", "supprimée, clique pour la remettre", "borrada, haz clic para recuperarla")
+                                  : swell::tr ("Velocity ", "Vélocité ", "Velocidad ") + String (note.velocity)
+                                        + swell::tr ("  -  click to delete", "  -  clic pour supprimer", "  -  clic para borrar"));
+        setMouseCursor (MouseCursor::PointingHandCursor);
+        getParentComponent()->repaint();
+        return;
+    }
+    setMouseCursor (MouseCursor::NormalCursor);
     mouseExit (e);
 }
 
 void ResultRoll::mouseExit (const MouseEvent&)
 {
+    if (hovered >= 0)
+    {
+        hovered = -1;
+        repaint();
+    }
     selection = idleHint();
     if (getParentComponent()) getParentComponent()->repaint();
 }
@@ -629,19 +887,20 @@ SwellChordMotionEditor::SwellChordMotionEditor (SwellChordMotionProcessor& p)
       keyboard (p.keyboardState),
       resultRoll (p), lane (p), midiButton (p)
 {
+    SwellSettings::loadTheme();
+    lnf.refreshColours();
     setLookAndFeel (&lnf);
 
-    playButton.setColour (TextButton::buttonColourId, triadPad);
-    playButton.setColour (TextButton::buttonOnColourId, orange);
-    playButton.setColour (TextButton::textColourOnId, background);
     playButton.setClickingTogglesState (true);
     addAndMakeVisible (playButton);
     playAttachment = std::make_unique<AudioProcessorValueTreeState::ButtonAttachment> (proc.apvts, "play", playButton);
 
     undoButton.onClick = [this] { proc.undoManager.undo(); };
     redoButton.onClick = [this] { proc.undoManager.redo(); };
+    settingsButton.onClick = [this] { showSettings(); };
     addAndMakeVisible (undoButton);
     addAndMakeVisible (redoButton);
+    addAndMakeVisible (settingsButton);
 
     setupCaption (volLabel, "VOL");
     setupCaption (instrLabel, "INSTR");
@@ -660,8 +919,7 @@ SwellChordMotionEditor::SwellChordMotionEditor (SwellChordMotionProcessor& p)
     setupBar (volSlider, "vol");
     setupBar (bpmSlider, "bpm");
     hostBpmDisplay.setFont (swellFont (15.0f, true));
-    hostBpmDisplay.setColour (Label::textColourId, background);
-    hostBpmDisplay.setColour (Label::backgroundColourId, orange);
+    hostBpmDisplay.setColour (Label::textColourId, backgroundLow);
     hostBpmDisplay.setJustificationType (Justification::centred);
     hostBpmDisplay.setTooltip (swell::tr ("Tempo synced to the DAW", "Tempo synchronisé sur le DAW", "Tempo sincronizado con el DAW"));
     addChildComponent (hostBpmDisplay);
@@ -735,6 +993,10 @@ SwellChordMotionEditor::SwellChordMotionEditor (SwellChordMotionProcessor& p)
     rangesButton.setTooltip (swell::tr ("Set the starting notes of the bass and chord ranges", "Règle les notes de départ des registres de basse et d'accords", "Ajusta las notas iniciales de los registros de bajo y de acordes"));
     for (auto* button : { &chordsTab, &resultTab, &holdButton, &rangesButton })
         addAndMakeVisible (button);
+    restoreButton.setTooltip (swell::tr ("Bring back every note deleted in the Result view", "Remet toutes les notes supprimées dans le Résultat",
+                                         "Recupera todas las notas borradas en el Resultado"));
+    restoreButton.onClick = [this] { proc.restoreNotes(); };
+    addChildComponent (restoreButton);
     chordsTab.onClick = [this] { showResult (false); };
     resultTab.onClick = [this] { showResult (true); };
     chordsTab.setToggleState (true, dontSendNotification);
@@ -751,6 +1013,9 @@ SwellChordMotionEditor::SwellChordMotionEditor (SwellChordMotionProcessor& p)
     addChildComponent (resultRoll);
 
     swellKeyButton.onClick = [this] { useSwellKey(); };
+    swellKeyButton.setTooltip (swell::tr ("Sets KEY and SCALE to the key found by the Swell Key plug-in",
+                                          "Règle la tonalité et la gamme sur celles trouvées par le plugin Swell Key",
+                                          "Ajusta la tonalidad y la escala a las encontradas por el plugin Swell Key"));
     addAndMakeVisible (swellKeyButton);
 
     keyboard.setAvailableRange (24, 96);
@@ -759,7 +1024,6 @@ SwellChordMotionEditor::SwellChordMotionEditor (SwellChordMotionProcessor& p)
     keyboard.setColour (MidiKeyboardComponent::whiteNoteColourId, Colour (0xffeeedef));
     keyboard.setColour (MidiKeyboardComponent::blackNoteColourId, background);
     keyboard.setColour (MidiKeyboardComponent::keySeparatorLineColourId, Colour (0xff8c8d94));
-    keyboard.setColour (MidiKeyboardComponent::mouseOverKeyOverlayColourId, accent.withAlpha (0.3f));
     keyboard.setColour (MidiKeyboardComponent::shadowColourId, Colours::transparentBlack);
     keyboard.setColour (MidiKeyboardComponent::textLabelColourId, Colour (0xff6b6c72));
     addAndMakeVisible (keyboard);
@@ -773,30 +1037,30 @@ SwellChordMotionEditor::SwellChordMotionEditor (SwellChordMotionProcessor& p)
             {
                 for (auto& other : cells) if (other.get() != pressedCell) other->release();
             };
-            cell->onAdd = [this] (const ChordEngine::ChordItem& c) { proc.insertChord (c, -1); };
             addAndMakeVisible (*cell);
             cells.push_back (std::move (cell));
         }
     }
 
-    shorterButton.onClick = [this]
-    {
-        const auto prog = proc.getProgression();
-        if (isPositiveAndBelow (lane.getSelected(), (int) prog.size()))
-            proc.setChordBeats (lane.getSelected(), prog[(size_t) lane.getSelected()].beats - 1);
-    };
-    longerButton.onClick = [this]
-    {
-        const auto prog = proc.getProgression();
-        if (isPositiveAndBelow (lane.getSelected(), (int) prog.size()))
-            proc.setChordBeats (lane.getSelected(), prog[(size_t) lane.getSelected()].beats + 1);
-    };
+    durationStepper.onStep = [this] (int d) { stepSelected (0, d); };
+    octaveStepper.onStep = [this] (int d) { stepSelected (1, d); };
+    inversionStepper.onStep = [this] (int d) { stepSelected (2, d); };
+    durationStepper.setTooltip (swell::tr ("Length of the selected chord, by half beats (or drag its right edge)",
+                                           "Durée de l'accord choisi, par demi-temps (ou tire son bord droit)",
+                                           "Duración del acorde elegido, por medios tiempos (o arrastra su borde derecho)"));
+    octaveStepper.setTooltip (swell::tr ("Plays the selected chord higher or lower", "Joue l'accord choisi plus haut ou plus bas",
+                                         "Toca el acorde elegido más agudo o más grave"));
+    inversionStepper.setTooltip (swell::tr ("Inversion of the selected chord: 0 = as voiced, 1 to 3 = the lowest notes go up an octave",
+                                            "Renversement de l'accord choisi : 0 = comme le voicing, 1 à 3 = les notes graves montent d'une octave",
+                                            "Inversión del acorde elegido: 0 = como el voicing, 1 a 3 = las notas graves suben una octava"));
+    editButton.setTooltip (swell::tr ("Root, chord type, length, inversion, octave", "Fondamentale, type d'accord, durée, renversement, octave",
+                                      "Fundamental, tipo de acorde, duración, inversión, octava"));
     editButton.onClick = [this] { lane.editSelected(); };
     deleteButton.onClick = [this] { if (lane.getSelected() >= 0) proc.removeChord (lane.getSelected()); };
     clearButton.onClick = [this] { proc.clearProgression(); };
 
-    for (auto* b : { &editButton, &shorterButton, &longerButton, &deleteButton, &clearButton })
-        addAndMakeVisible (b);
+    for (auto* c : std::initializer_list<Component*> { &durationStepper, &octaveStepper, &inversionStepper, &editButton, &deleteButton, &clearButton })
+        addAndMakeVisible (c);
 
     lane.onSelectionChanged = [this] { updateEditButtons(); };
     addAndMakeVisible (lane);
@@ -822,9 +1086,72 @@ SwellChordMotionEditor::SwellChordMotionEditor (SwellChordMotionProcessor& p)
     setSize (width, roundToInt ((double) width * baseHeight / baseWidth));
     sizeRestored = true;
 
+    applyThemeColours();
     refreshPalette();
     updateEditButtons();
     startTimerHz (30);
+}
+
+void SwellChordMotionEditor::applyThemeColours()
+{
+    lastThemeVersion = SwellColours::themeVersion.load();
+    lnf.refreshColours();
+    hostBpmDisplay.setColour (Label::backgroundColourId, accent);
+    keyboard.setColour (MidiKeyboardComponent::mouseOverKeyOverlayColourId, accent.withAlpha (0.3f));
+    for (auto* s : { &volSlider, &bpmSlider, &velocitySlider, &humanizeSlider, &strumSlider })
+        s->setColour (Slider::trackColourId, accent);
+    sendLookAndFeelChange();
+    refreshPalette();
+    content.repaint();
+}
+
+void SwellChordMotionEditor::stepSelected (int what, int direction)
+{
+    const auto prog = proc.getProgression();
+    const int index = lane.getSelected();
+    if (! isPositiveAndBelow (index, (int) prog.size()))
+        return;
+    auto chord = prog[(size_t) index];
+    if (what == 0)
+    {
+        proc.setChordBeats (index, chord.beats + 0.5 * direction);
+        return;
+    }
+    if (what == 1) chord.octave = jlimit (-2, 2, chord.octave + direction);
+    else           chord.inversion = jlimit (0, 3, chord.inversion + direction);
+    if (chord == prog[(size_t) index])
+        return;
+    chord.muted.clear();   // the notes change: deleted ones would no longer match
+    proc.replaceChord (index, chord);
+}
+
+void SwellChordMotionEditor::showSettings()
+{
+    PopupMenu menu;
+    menu.addSectionHeader (swell::tr ("THEME COLOUR", "COULEUR DU THÈME", "COLOR DEL TEMA"));
+    const auto& list = SwellColours::themes();
+    for (int i = 0; i < (int) list.size(); ++i)
+        menu.addColouredItem (1 + i, String::fromUTF8 ("\xe2\x97\x8f  ") + swell::tr (list[(size_t) i].en, list[(size_t) i].fr, list[(size_t) i].es),
+                              Colour (list[(size_t) i].main), true, i == SwellColours::themeIndex.load());
+    menu.addSectionHeader (swell::tr ("WINDOW SIZE", "TAILLE DE LA FENÊTRE", "TAMAÑO DE LA VENTANA"));
+    for (int percent : { 80, 100, 125, 150 })
+        menu.addItem (100 + percent, String (percent) + " %", true, std::abs (getWidth() - baseWidth * percent / 100) <= 2);
+
+    menu.showMenuAsync (PopupMenu::Options().withTargetComponent (&settingsButton),
+                        [safe = Component::SafePointer<SwellChordMotionEditor> (this)] (int result)
+    {
+        if (safe == nullptr || result == 0) return;
+        if (result > 100)
+        {
+            const int width = baseWidth * (result - 100) / 100;
+            safe->setSize (width, roundToInt ((double) width * baseHeight / baseWidth));
+        }
+        else
+        {
+            SwellSettings::saveTheme (result - 1);   // every open window follows (see timerCallback)
+            safe->applyThemeColours();
+        }
+    });
 }
 
 SwellChordMotionEditor::~SwellChordMotionEditor()
@@ -896,7 +1223,8 @@ void SwellChordMotionEditor::refreshPalette()
         {
             const auto c = ChordEngine::paletteChord (key, scale, degree, row);
             cells[(size_t) (row * 7 + degree)]->setChord (c, c ? ChordEngine::chordName (*c, key, scale) : String(),
-                                                          c ? ChordEngine::romanNumeral (*c, key, scale) : String());
+                                                          c ? ChordEngine::romanNumeral (*c, key, scale) : String(),
+                                                          c ? colourOf (*c, key) : Colour());
         }
 
     paletteTitle = swell::tr ("Chords in ", "Accords en ", "Acordes en ") + ChordEngine::keyNames[key] + " " + DisplayNames::scaleName (ChordEngine::scaleNames[scale]);
@@ -911,6 +1239,7 @@ void SwellChordMotionEditor::showResult (bool show)
     resultTab.setToggleState (show, dontSendNotification);
     for (auto& cell : cells) { cell->release(); cell->setVisible (! show); }
     holdButton.setVisible (! show);
+    restoreButton.setVisible (show && proc.countDeletedNotes() > 0);
     resultRoll.setVisible (show);
     if (show) resultRoll.refresh();
     content.repaint();
@@ -970,12 +1299,23 @@ void SwellChordMotionEditor::showRanges()
 
 void SwellChordMotionEditor::updateEditButtons()
 {
-    midiButton.setEnabled (! proc.getProgression().empty());
-    const bool hasSelection = lane.getSelected() >= 0;
-    editButton.setEnabled (hasSelection);
-    shorterButton.setEnabled (hasSelection);
-    longerButton.setEnabled (hasSelection);
-    deleteButton.setEnabled (hasSelection);
+    const auto prog = proc.getProgression();
+    midiButton.setEnabled (! prog.empty());
+    const int index = lane.getSelected();
+    const bool hasSelection = isPositiveAndBelow (index, (int) prog.size());
+    for (auto* c : std::initializer_list<Component*> { &editButton, &deleteButton, &durationStepper, &octaveStepper, &inversionStepper })
+        c->setEnabled (hasSelection);
+    if (hasSelection)
+    {
+        const auto& chord = prog[(size_t) index];
+        durationStepper.setValueText (beatsText (chord.beats));
+        octaveStepper.setValueText ((chord.octave > 0 ? "+" : "") + String (chord.octave));
+        inversionStepper.setValueText (String (chord.inversion));
+    }
+
+    const int deleted = proc.countDeletedNotes();
+    restoreButton.setButtonText (swell::tr ("RESTORE", "REMETTRE", "RECUPERAR") + " (" + String (deleted) + ")");
+    restoreButton.setVisible (resultVisible && deleted > 0);
 }
 
 void SwellChordMotionEditor::timerCallback()
@@ -995,6 +1335,8 @@ void SwellChordMotionEditor::timerCallback()
     }
 
     if (resultVisible) resultRoll.refresh();
+    if (SwellColours::themeVersion.load() != lastThemeVersion)
+        applyThemeColours();   // the theme was changed in another window
     lane.setPlaying (proc.currentChord.load());
     undoButton.setEnabled (proc.undoManager.canUndo());
     redoButton.setEnabled (proc.undoManager.canRedo());
@@ -1002,7 +1344,7 @@ void SwellChordMotionEditor::timerCallback()
     bpmSlider.setVisible (! synced);
     hostBpmDisplay.setVisible (synced);
     bpmLabel.setText (synced ? swell::tr ("SYNC", "SYNC", "SINC") : juce::String ("TEMPO"), dontSendNotification);
-    bpmLabel.setColour (Label::textColourId, synced ? orange : dim);
+    bpmLabel.setColour (Label::textColourId, synced ? accent : dim);
     if (synced)
     {
         const double bpm = proc.currentBpm.load();
@@ -1010,14 +1352,10 @@ void SwellChordMotionEditor::timerCallback()
         hostBpmDisplay.setText (String (bpm, whole ? 0 : 2) + " BPM", dontSendNotification);
     }
 
-    const auto playText = playButton.getToggleState() ? swell::tr ("STOP", "STOP", "PARAR") : swell::tr ("PLAY", "LECTURE", "TOCAR");
-    if (playButton.getButtonText() != playText)
-        playButton.setButtonText (playText);
-
     if (swellKeyFlashUntil != 0 && Time::getMillisecondCounter() > swellKeyFlashUntil)
     {
         swellKeyFlashUntil = 0;
-        swellKeyButton.setButtonText ("SWELL KEY");
+        swellKeyButton.setButtonText (swell::tr ("LINK TO SWELL KEY", "LIER À SWELL KEY", "VINCULAR A SWELL KEY"));
     }
 }
 
@@ -1028,12 +1366,23 @@ void SwellChordMotionEditor::paint (Graphics& g)
 
 void SwellChordMotionEditor::paintContent (Graphics& g)
 {
-    g.fillAll (background);
+    const auto all = Rectangle<float> ((float) baseWidth, (float) baseHeight);
+    g.setGradientFill (ColourGradient (background, 0.0f, 0.0f, backgroundLow, 0.0f, all.getBottom(), false));
+    g.fillAll();
+    // Soft glows of the theme: behind the logo, and lower right
+    g.setGradientFill (ColourGradient (accent.withAlpha (0.13f), 90.0f, 20.0f, accent.withAlpha (0.0f), 90.0f + 420.0f, 20.0f, true));
+    g.fillRect (all);
+    g.setGradientFill (ColourGradient (accent2.withAlpha (0.06f), all.getRight() - 60.0f, all.getBottom() - 40.0f,
+                                       accent2.withAlpha (0.0f), all.getRight() - 60.0f - 460.0f, all.getBottom() - 40.0f, true));
+    g.fillRect (all);
+
+    // Header, with a line of the theme gradient under it
     auto head = headerArea.toFloat().expanded (22.0f, 13.0f);
-    g.setColour (panel);
+    g.setColour (panel.withAlpha (0.55f));
     g.fillRect (head);
-    g.setColour (border.withAlpha (0.8f));
-    g.drawHorizontalLine (headerArea.getBottom() + 6, 0, (float) baseWidth);
+    const float lineY = (float) headerArea.getBottom() + 6.0f;
+    g.setGradientFill (ColourGradient (accent.withAlpha (0.9f), 0.0f, lineY, accent2.withAlpha (0.0f), all.getRight() * 0.85f, lineY, false));
+    g.fillRect (0.0f, lineY - 0.5f, all.getRight(), 1.5f);
 
     drawSwellLogo (g, headerArea.toFloat().withWidth (40.0f).withSizeKeepingCentre (40.0f, 40.0f));
 
@@ -1044,22 +1393,38 @@ void SwellChordMotionEditor::paintContent (Graphics& g)
     auto subtitle = swellFont (11.0f, true);
     subtitle.setExtraKerningFactor (0.22f);
     g.setFont (subtitle);
-    g.setColour (orange);
+    // Solid colour: text drawn with a gradient fill spills over the whole window in the software renderer
+    g.setColour (accent);
     g.drawText ("CHORD MOTION", headerArea.getX() + 51, headerArea.getY() + 28, 170, 14, Justification::centredLeft);
 
-    g.setColour (panel);
-    g.fillRoundedRectangle (paletteArea.expanded (5).toFloat(), 8.0f);
+    // Palette / Result panel
+    const auto panelArea = paletteArea.expanded (6).toFloat();
+    g.setGradientFill (ColourGradient (panel.withAlpha (0.9f), 0.0f, panelArea.getY(), backgroundLow.withAlpha (0.9f), 0.0f, panelArea.getBottom(), false));
+    g.fillRoundedRectangle (panelArea, 10.0f);
+    g.setColour (border.withAlpha (0.7f));
+    g.drawRoundedRectangle (panelArea.reduced (0.5f), 10.0f, 1.0f);
 
-    g.setFont (swellFont (15.0f, true));
+    // Section titles, each with a small bar of the theme
+    auto title = [&g] (const String& t, Rectangle<int> area)
+    {
+        g.setGradientFill (ColourGradient (accent, 0.0f, (float) area.getY(), accent2, 0.0f, (float) area.getBottom(), false));
+        g.fillRoundedRectangle ((float) area.getX(), (float) area.getCentreY() - 7.0f, 3.0f, 14.0f, 1.5f);
+        g.setColour (text);
+        g.setFont (swellFont (15.0f, true));
+        g.drawText (t, area.withTrimmedLeft (10), Justification::centredLeft);
+    };
+    title (resultVisible ? swell::tr ("Result", "Résultat", "Resultado") : swell::tr ("Chord palette", "Palette d'accords", "Paleta de acordes"), paletteTitleArea);
+    title (swell::tr ("Progression", "Progression", "Progresión"), progressionTitleArea);
+
+    g.setFont (swellFont (14.0f, true));
     g.setColour (dim);
-    g.drawText (resultVisible ? swell::tr ("Result", "Résultat", "Resultado") : swell::tr ("Chord palette", "Palette d'accords", "Paleta de acordes"),
-                paletteTitleArea, Justification::centredLeft);
+    const int rightButtons = resultVisible ? (restoreButton.isVisible() ? restoreButton.getWidth() + 10 : 0) : 88;
     g.drawText (resultVisible ? resultRoll.selection : paletteTitle,
-                paletteTitleArea.withTrimmedRight (resultVisible ? 0 : 88), Justification::centredRight);
-    g.drawText (swell::tr ("Chord progression", "Progression d'accords", "Progresión de acordes"), progressionTitleArea, Justification::centredLeft);
+                paletteTitleArea.withTrimmedLeft (180).withTrimmedRight (rightButtons), Justification::centredRight);
 
     auto footer = Rectangle<int> (baseWidth, baseHeight).removeFromBottom (24).reduced (22, 0);
     g.setFont (swellFont (11.5f));
+    g.setColour (dim.withAlpha (0.7f));
     g.drawText ("v" + String (JucePlugin_VersionString) + "   |   " + swell::tr ("by", "par", "por") + " @sevyondatracks", footer, Justification::centredRight);
 }
 
@@ -1079,13 +1444,15 @@ void SwellChordMotionEditor::layoutContent()
 
     headerArea = area.removeFromTop (44);
     {
-        auto row = headerArea.withTrimmedLeft (230).reduced (0, 6);
-        playButton.setBounds (row.removeFromRight (90));
+        auto row = headerArea.withTrimmedLeft (230).reduced (0, 5);
+        settingsButton.setBounds (row.removeFromRight (36));
         row.removeFromRight (8);
-        redoButton.setBounds (row.removeFromRight (82));
-        row.removeFromRight (6);
-        undoButton.setBounds (row.removeFromRight (82));
-        row.removeFromRight (18);
+        playButton.setBounds (row.removeFromRight (60));
+        row.removeFromRight (8);
+        redoButton.setBounds (row.removeFromRight (40));
+        row.removeFromRight (4);
+        undoButton.setBounds (row.removeFromRight (40));
+        row.removeFromRight (20);
         bpmSlider.setBounds (row.removeFromRight (100));
         hostBpmDisplay.setBounds (bpmSlider.getBounds());
         bpmLabel.setBounds (row.removeFromRight (52));
@@ -1157,6 +1524,7 @@ void SwellChordMotionEditor::layoutContent()
     area.removeFromTop (12);
     paletteTitleArea = area.removeFromTop (24);
     holdButton.setBounds (paletteTitleArea.withWidth (80).withX (paletteTitleArea.getRight() - 80));
+    restoreButton.setBounds (paletteTitleArea.withWidth (130).withX (paletteTitleArea.getRight() - 130));
     area.removeFromTop (8);
     constexpr int rowHeight = 44, gap = 4;
     paletteArea = area.removeFromTop (4 * rowHeight + 3 * gap);
@@ -1174,20 +1542,22 @@ void SwellChordMotionEditor::layoutContent()
     area.removeFromTop (16);
     {
         auto row = area.removeFromTop (28);
-        progressionTitleArea = row.removeFromLeft (220);
+        progressionTitleArea = row.removeFromLeft (130);
         midiButton.setBounds (row.removeFromRight (150));
         row.removeFromRight (4);
         dragContentButton.setBounds (row.removeFromRight (26));
-        row.removeFromRight (10);
-        clearButton.setBounds (row.removeFromRight (84));
+        row.removeFromRight (12);
+        clearButton.setBounds (row.removeFromRight (80));
         row.removeFromRight (6);
-        deleteButton.setBounds (row.removeFromRight (96));
+        deleteButton.setBounds (row.removeFromRight (34));
         row.removeFromRight (6);
-        longerButton.setBounds (row.removeFromRight (30));
-        row.removeFromRight (4);
-        shorterButton.setBounds (row.removeFromRight (30));
+        editButton.setBounds (row.removeFromRight (82));
+        row.removeFromRight (12);
+        inversionStepper.setBounds (row.removeFromRight (118));
         row.removeFromRight (6);
-        editButton.setBounds (row.removeFromRight (80));
+        octaveStepper.setBounds (row.removeFromRight (130));
+        row.removeFromRight (6);
+        durationStepper.setBounds (row.removeFromRight (140));
     }
 
     area.removeFromTop (6);

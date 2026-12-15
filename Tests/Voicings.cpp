@@ -312,6 +312,92 @@ void checkOldProjects()
     for (const auto& c : proc.getProgression())
         check (c.inversion == 0 && c.octave == 0, "An old project's chords get an inversion or an octave");
 }
+void checkHalfBeats()
+{
+    // 1.5 + 2.5 beats: the second chord starts on the "and" of beat 2, in every style
+    Progression prog { major (0), minor (9) };
+    prog[0].beats = 1.5;
+    prog[1].beats = 2.5;
+    for (int style = 0; style < styleNames().size(); ++style)
+    {
+        const auto bounds = chordBoundaries (prog, style);
+        const auto events = renderProgression (prog, Voicing {}, style, {});
+        check (! events.empty(), "Half beats: nothing plays in " + styleNames()[style]);
+        for (const auto& e : events)
+            check (e.ppq >= 0.0 && e.ppq <= bounds.back() + 1.0e-6, "Half beats: a note leaves the loop in " + styleNames()[style]);
+    }
+    bool second = false;
+    for (const auto& e : renderProgression (prog, Voicing {}, styleNames().indexOf ("Once"), {}))
+        if (e.on && e.kind == NoteEvent::noteEvent && std::abs (e.ppq - 1.5) < 1.0e-6 && e.chord == 1)
+            second = true;
+    check (second, "Half beats: the second chord does not start at 1.5");
+    check (snapBeats (1.26) == 1.5 && snapBeats (0.1) == 0.5 && snapBeats (40.0) == 16.0, "Lengths do not snap to half beats");
+
+    SwellChordMotionProcessor proc;
+    proc.setChordBeats (0, 2.5);
+    MemoryBlock state;
+    proc.getStateInformation (state);
+    SwellChordMotionProcessor reopened;
+    reopened.setStateInformation (state.getData(), (int) state.getSize());
+    check (reopened.getProgression()[0].beats == 2.5, "A length of 2.5 beats is not saved with the project");
+}
+
+void checkDeletedNotes()
+{
+    const Progression prog { major (0), minor (9), major (5), major (7) };
+    const int style = styleNames().indexOf ("Pop 1");
+    auto count = [] (const std::vector<NoteEvent>& events, bool includeMuted)
+    {
+        int n = 0;
+        for (const auto& e : events)
+            if (e.kind == NoteEvent::noteEvent && e.on && (includeMuted || ! e.muted)) ++n;
+        return n;
+    };
+    const auto all = renderProgression (prog, Voicing {}, style, {});
+    const NoteEvent* target = nullptr;
+    for (const auto& e : all)
+        if (e.on && e.kind == NoteEvent::noteEvent && e.chord == 2) { target = &e; break; }
+    check (target != nullptr, "No note of the third chord");
+
+    auto muted = prog;
+    muted[2].muted.push_back (target->key);
+    const auto without = renderProgression (muted, Voicing {}, style, {});
+    check (count (without, false) == count (all, false) - 1, "Deleting a note does not remove exactly one note");
+    const auto ghosts = renderProgression (muted, Voicing {}, style, {}, 1, true);
+    check (count (ghosts, true) == count (all, false) && count (ghosts, false) == count (all, false) - 1, "The Result view does not get the deleted note back as a ghost");
+
+    // The deletion follows its chord when the chords move, and the key when it changes
+    auto moved = muted;
+    std::swap (moved[0], moved[2]);
+    check (count (renderProgression (moved, Voicing {}, style, {}), false) == count (all, false) - 1, "A deleted note comes back when its chord moves");
+    auto transposed = muted;
+    Voicing inD;
+    inD.key = 2;
+    for (auto& c : transposed) c.root = (c.root + 2) % 12;
+    auto plainD = prog;
+    for (auto& c : plainD) c.root = (c.root + 2) % 12;
+    check (count (renderProgression (transposed, inD, style, {}), false) == count (renderProgression (plainD, inD, style, {}), false) - 1,
+           "A deleted note comes back after a change of key");
+
+    // Through the plug-in: one click deletes, Cmd+Z brings it back, saved with the project, RESTORE clears
+    SwellChordMotionProcessor proc;
+    const auto loop = proc.renderLoop();
+    const auto first = std::find_if (loop.begin(), loop.end(), [] (const NoteEvent& e) { return e.on && e.chord >= 0; });
+    check (first != loop.end(), "No note in the default progression");
+    const int before = count (loop, false);
+    proc.toggleNote (first->chord, first->key);
+    check (count (proc.renderLoop(), false) == before - 1 && proc.countDeletedNotes() == 1, "toggleNote does not delete the note");
+    MemoryBlock state;
+    proc.getStateInformation (state);
+    SwellChordMotionProcessor reopened;
+    reopened.setStateInformation (state.getData(), (int) state.getSize());
+    check (reopened.countDeletedNotes() == 1, "Deleted notes are not saved with the project");
+    proc.undoManager.undo();
+    check (count (proc.renderLoop(), false) == before, "Undo does not bring the note back");
+    proc.toggleNote (first->chord, first->key);
+    proc.restoreNotes();
+    check (proc.countDeletedNotes() == 0 && count (proc.renderLoop(), false) == before, "RESTORE does not bring the notes back");
+}
 } // namespace
 
 int main()
@@ -330,11 +416,13 @@ int main()
         checkUserPresets();
         checkDragContent();
         checkOldProjects();
+        checkHalfBeats();
+        checkDeletedNotes();
     }
     catch (const std::exception& e)
     {
         std::cerr << "FAIL: " << e.what() << '\n';
         return 1;
     }
-    std::cout << "Voicings, guitar shapes, strum, humanize, presets and MIDI drops behave.\n";
+    std::cout << "Voicings, guitar shapes, strum, humanize, presets, MIDI drops, half beats and deleted notes behave.\n";
 }

@@ -51,7 +51,12 @@ public:
     void removeChord (int index);
     void moveChord (int from, int insertIndex);
     void replaceChord (int index, const ChordEngine::ChordItem&);
-    void setChordBeats (int index, int beats);
+    void setChordBeats (int index, double beats);   // snapped to half beats
+
+    // Result view: one click deletes a note of the loop (it stays with its chord), another brings it back
+    void toggleNote (int chordIndex, int key);
+    void restoreNotes();
+    int countDeletedNotes() const;
     void clearProgression();
 
     // Plays one chord in the current style while held (palette / lane clicks), message thread only
@@ -68,6 +73,8 @@ public:
     juce::File exportMidiFile (const juce::File& folder = getExportFolder()) const;   // as set in getDragContent()
     juce::File exportMidi (MidiContent, const ChordEngine::Progression* only = nullptr, const juce::File& folder = getExportFolder()) const;
     bool writeMidiTo (juce::OutputStream&, MidiContent = MidiContent::chordsAndBass, const ChordEngine::Progression* only = nullptr) const;
+    // One loop as dropped in the DAW, velocities scaled; keepMuted adds the deleted notes, flagged
+    std::vector<ChordEngine::NoteEvent> renderLoop (const ChordEngine::Progression* only = nullptr, bool keepMuted = false) const;
     juce::String getExportFileName (const ChordEngine::Progression* only = nullptr, MidiContent = MidiContent::chordsAndBass) const;
     static juce::File getExportFolder();
 

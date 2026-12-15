@@ -72,17 +72,29 @@ struct ChordItem
 {
     int root = 0;                 // pitch class 0-11
     std::vector<int> intervals;   // semitones above the root, first one is 0
-    int beats = 4;
+    double beats = 4.0;           // length in beats, by half beats (0.5 to 16)
     juce::String symbol;          // preserves aliases with the same tones, e.g. add2 and add9
     int inversion = 0;            // 0 = as voiced, 1-3 = the lowest notes go up an octave
-    int octave = 0;               // -1, 0 or +1 octave, for this chord only
+    int octave = 0;               // -2 to +2 octaves, for this chord only
+    std::vector<int> muted {};    // notes deleted in the Result view (see muteKey), they follow the chord
 
     bool operator== (const ChordItem& o) const
     {
         return root == o.root && intervals == o.intervals && beats == o.beats && symbol == o.symbol
-            && inversion == o.inversion && octave == o.octave;
+            && inversion == o.inversion && octave == o.octave && muted == o.muted;
     }
 };
+
+// Durations go by half beats
+inline double snapBeats (double beats) { return juce::jlimit (0.5, 16.0, std::round (beats * 2.0) / 2.0); }
+
+// Identifies a note of the rendered loop inside its chord: when it starts after the chord's start
+// (before STRUM and HUMAN move it), chords or bass, and its pitch from the tonic (so it survives a change of key)
+inline int muteKey (double offsetInChord, int part, int pitchFromTonic)
+{
+    const int at = (int) juce::jlimit (0LL, 4000LL, std::llround (offsetInChord * 96.0));
+    return (at * 2 + (part != 0 ? 1 : 0)) * 256 + juce::jlimit (0, 255, pitchFromTonic + 64);
+}
 
 using Progression = std::vector<ChordItem>;
 
@@ -329,6 +341,9 @@ struct NoteEvent
     int value = 100;     // velocity, CC11 value or pitch bend value
     Kind kind = noteEvent;
     int channel = 1;     // like OneMotion's MIDI export: 1 = chords, 2 = bass
+    int chord = -1;      // note-ons: index of the chord it belongs to, and its muteKey
+    int key = -1;
+    bool muted = false;  // only when asked for (the Result view shows deleted notes as ghosts)
 };
 
 constexpr int midiTicksPerQuarter = 4800;

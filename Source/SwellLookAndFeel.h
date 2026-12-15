@@ -1,29 +1,111 @@
 #pragma once
 
 #include <juce_gui_basics/juce_gui_basics.h>
+#include <atomic>
 #include "BinaryData.h"
+#include "SwellLang.h"
 
-// Swell's graphite surfaces, charcoal controls and orange playhead.
+// Swell's graphite surfaces with a colour theme chosen in the settings (orange by default).
+// The theme colours change at run time: every open window repaints with the new ones.
 namespace SwellColours
 {
-inline const juce::Colour background   { 0xff161618 };
-inline const juce::Colour panel        { 0xff1c1d21 };
-inline const juce::Colour panelLight   { 0xff242427 };
-inline const juce::Colour control      { 0xff17171a };
-inline const juce::Colour border       { 0xff39393f };
-inline const juce::Colour track        { 0xff303034 };
-inline const juce::Colour orange       { 0xffff8c39 };
-inline const juce::Colour text         { 0xfff0eff2 };
-inline const juce::Colour dim          { 0xffb7b6bd };
-inline const juce::Colour pad          { 0xff222226 };
-inline const juce::Colour triadPad     { 0xff303034 };
-inline const juce::Colour activePad    { 0xffff8c39 };
-inline const juce::Colour accent   { 0xffff8c39 };
-inline const juce::Colour bassKey      { 0xffffd39d };
-inline const juce::Colour chordKey     { 0xffff8c39 };
-inline const juce::Colour cursor       { 0xffff8c39 };
-inline const juce::Colour buttonFace   { 0xff26262a };
+inline const juce::Colour background   { 0xff111114 };
+inline const juce::Colour backgroundLow{ 0xff0b0b0e };
+inline const juce::Colour panel        { 0xff19191e };
+inline const juce::Colour panelLight   { 0xff232329 };
+inline const juce::Colour control      { 0xff141418 };
+inline const juce::Colour border       { 0xff34343c };
+inline const juce::Colour track        { 0xff2c2c33 };
+inline const juce::Colour text         { 0xfff3f2f6 };
+inline const juce::Colour dim          { 0xffaeadb6 };
+inline const juce::Colour pad          { 0xff1f1f25 };
+inline const juce::Colour triadPad     { 0xff2a2a31 };
+inline const juce::Colour buttonFace   { 0xff24242a };
+
+// Theme colours
+inline juce::Colour accent   { 0xffff8c39 };   // main colour: playhead, active buttons, chord notes
+inline juce::Colour accent2  { 0xffffc14d };   // second colour of the gradients, bass notes
+inline juce::Colour orange   { 0xffff8c39 };   // same as accent (older name)
+inline juce::Colour activePad{ 0xffff8c39 };
+inline juce::Colour chordKey { 0xffff8c39 };
+inline juce::Colour bassKey  { 0xffffc14d };
+inline juce::Colour cursor   { 0xffff8c39 };
+
+// hueStep: how far the colour of a chord turns per fifth away from the tonic (see chordColour), chosen per theme
+// so that the 12 roots stay out of the yellow-green that looks muddy on dark surfaces
+struct Theme { const char* en; const char* fr; const char* es; juce::uint32 main, second; float hueStep; };
+inline const std::vector<Theme>& themes()
+{
+    static const std::vector<Theme> list {
+        { "Swell Orange", "Orange Swell", "Naranja Swell", 0xffff8c39, 0xffffc14d, -0.055f },
+        { "Ocean Cyan",   "Cyan océan",   "Cian océano",   0xff22d3ee, 0xff6d8bff,  0.05f },
+        { "Ultra Violet", "Ultra violet", "Ultravioleta",  0xffa78bfa, 0xfff472b6,  0.034f },
+        { "Neon Pink",    "Rose néon",    "Rosa neón",     0xfff472b6, 0xffff8f6b, -0.05f },
+        { "Emerald",      "Émeraude",     "Esmeralda",     0xff34d399, 0xff7dd3fc,  0.05f },
+        { "Gold",         "Or",           "Oro",           0xfff5c542, 0xffff9d3d, -0.05f },
+    };
+    return list;
+}
+
+inline std::atomic<int> themeIndex { 0 }, themeVersion { 0 };
+
+inline void applyTheme (int index)
+{
+    const auto& t = themes()[(size_t) juce::jlimit (0, (int) themes().size() - 1, index)];
+    accent = orange = activePad = chordKey = cursor = juce::Colour (t.main);
+    accent2 = bassKey = juce::Colour (t.second);
+    themeIndex = juce::jlimit (0, (int) themes().size() - 1, index);
+    ++themeVersion;
+}
+
+// Colour of a chord from its root, in semitones above the tonic: the tonic takes the theme colour,
+// and the chords around it on the circle of fifths (V, ii, vi... on one side, IV, bVII, bIII... on the other)
+// drift step by step, so the palette and the progression read like a harmonic map
+inline juce::Colour chordColour (int semitonesFromTonic)
+{
+    // Position on the circle of fifths: I = 0, V = 1, ii = 2, vi = 3, iii = 4, vii = 5 ... IV = 11
+    const int fifths = (((semitonesFromTonic % 12) + 12) % 12 * 7) % 12;
+    float hue = accent.getHue() + (float) fifths * themes()[(size_t) themeIndex.load()].hueStep;
+    hue -= std::floor (hue);
+    return juce::Colour::fromHSV (hue, juce::jlimit (0.5f, 0.8f, accent.getSaturation() * 0.85f), 0.97f, 1.0f);
+}
 } // namespace SwellColours
+
+// The settings shared by every Swell Chord Motion window, whatever the project:
+// ~/Library/Application Support/Swell Audio/Swell Chord Motion.settings (AppData on Windows)
+namespace SwellSettings
+{
+// Opened only to read or write, then closed: no object or timer outlives the plug-in in the DAW
+inline juce::PropertiesFile::Options options()
+{
+    juce::PropertiesFile::Options o;
+    o.applicationName = "Swell Chord Motion";
+    o.folderName = "Swell Audio";
+    o.filenameSuffix = ".settings";
+    o.osxLibrarySubFolder = "Application Support";
+    o.millisecondsBeforeSaving = -1;   // saved right away by saveTheme()
+    return o;
+}
+
+inline void loadTheme()
+{
+    static bool loaded = false;
+    if (! loaded)
+    {
+        loaded = true;
+        juce::PropertiesFile settings (options());
+        SwellColours::applyTheme (settings.getIntValue ("theme", 0));
+    }
+}
+
+inline void saveTheme (int index)
+{
+    SwellColours::applyTheme (index);
+    juce::PropertiesFile settings (options());
+    settings.setValue ("theme", index);
+    settings.saveIfNeeded();
+}
+} // namespace SwellSettings
 
 inline juce::Font swellFont (float size, bool bold = false)
 {
@@ -38,10 +120,109 @@ inline void drawSwellLogo (juce::Graphics& g, juce::Rectangle<float> r)
     g.drawImage (logo, r, juce::RectanglePlacement::centred);
 }
 
+// Gradient of the theme, left to right
+inline juce::ColourGradient themeGradient (juce::Rectangle<float> r, float alpha = 1.0f)
+{
+    return juce::ColourGradient (SwellColours::accent.withMultipliedAlpha (alpha), r.getX(), r.getCentreY(),
+                                 SwellColours::accent2.withMultipliedAlpha (alpha), r.getRight(), r.getCentreY(), false);
+}
+
+// A raised surface: lighter at the top, with a hairline border
+inline void drawSurface (juce::Graphics& g, juce::Rectangle<float> r, juce::Colour base, float radius, juce::Colour outline)
+{
+    g.setGradientFill (juce::ColourGradient (base.brighter (0.07f), 0.0f, r.getY(), base.darker (0.12f), 0.0f, r.getBottom(), false));
+    g.fillRoundedRectangle (r, radius);
+    g.setColour (outline);
+    g.drawRoundedRectangle (r.reduced (0.5f), radius, 1.0f);
+}
+
+// Icons drawn as paths, in a unit square
+namespace SwellIcons
+{
+enum Kind { undo, redo, play, stop, gear, trash, link };
+
+inline void draw (juce::Graphics& g, Kind kind, juce::Rectangle<float> box, juce::Colour colour)
+{
+    const auto s = juce::jmin (box.getWidth(), box.getHeight());
+    const auto area = box.withSizeKeepingCentre (s, s);
+    auto P = [&area, s] (float x, float y) { return juce::Point<float> (area.getX() + x * s, area.getY() + y * s); };
+    const juce::PathStrokeType stroke (s * 0.11f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded);
+    g.setColour (colour);
+    juce::Path p;
+
+    if (kind == undo || kind == redo)
+    {
+        const bool flip = kind == redo;
+        auto X = [flip] (float x) { return flip ? 1.0f - x : x; };
+        p.startNewSubPath (P (X (0.80f), 0.80f));
+        p.lineTo (P (X (0.80f), 0.60f));
+        p.cubicTo (P (X (0.80f), 0.40f), P (X (0.66f), 0.33f), P (X (0.48f), 0.33f));
+        p.lineTo (P (X (0.22f), 0.33f));
+        p.startNewSubPath (P (X (0.37f), 0.17f));
+        p.lineTo (P (X (0.21f), 0.33f));
+        p.lineTo (P (X (0.37f), 0.49f));
+        g.strokePath (p, stroke);
+    }
+    else if (kind == play)
+    {
+        p.addTriangle (P (0.30f, 0.18f), P (0.30f, 0.82f), P (0.84f, 0.50f));
+        g.fillPath (p, juce::AffineTransform());
+        g.strokePath (p, juce::PathStrokeType (s * 0.06f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+    }
+    else if (kind == stop)
+    {
+        g.fillRoundedRectangle (juce::Rectangle<float> (P (0.24f, 0.24f), P (0.76f, 0.76f)), s * 0.08f);
+    }
+    else if (kind == gear)
+    {
+        // Eight teeth, and a ring around an open centre
+        const auto c = P (0.5f, 0.5f);
+        for (int k = 0; k < 8; ++k)
+        {
+            juce::Path tooth;
+            tooth.addRoundedRectangle (-s * 0.085f, -s * 0.47f, s * 0.17f, s * 0.2f, s * 0.04f);
+            p.addPath (tooth, juce::AffineTransform::rotation ((float) k * juce::MathConstants<float>::pi / 4.0f).translated (c));
+        }
+        g.fillPath (p);
+        juce::Path ring;
+        ring.addEllipse (c.x - s * 0.235f, c.y - s * 0.235f, s * 0.47f, s * 0.47f);
+        g.strokePath (ring, juce::PathStrokeType (s * 0.2f));
+    }
+    else if (kind == trash)
+    {
+        p.startNewSubPath (P (0.20f, 0.28f));
+        p.lineTo (P (0.80f, 0.28f));
+        p.startNewSubPath (P (0.40f, 0.28f));
+        p.lineTo (P (0.42f, 0.17f));
+        p.lineTo (P (0.58f, 0.17f));
+        p.lineTo (P (0.60f, 0.28f));
+        p.startNewSubPath (P (0.28f, 0.36f));
+        p.lineTo (P (0.32f, 0.84f));
+        p.lineTo (P (0.68f, 0.84f));
+        p.lineTo (P (0.72f, 0.36f));
+        g.strokePath (p, juce::PathStrokeType (s * 0.09f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+    }
+    else if (kind == link)
+    {
+        for (int k = 0; k < 2; ++k)
+        {
+            juce::Path ring;
+            ring.addRoundedRectangle (-s * 0.27f, -s * 0.13f, s * 0.54f, s * 0.26f, s * 0.13f);
+            const auto at = k == 0 ? P (0.36f, 0.58f) : P (0.64f, 0.42f);
+            p.addPath (ring, juce::AffineTransform::rotation (-0.6f).translated (at));
+        }
+        g.strokePath (p, juce::PathStrokeType (s * 0.09f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+    }
+}
+} // namespace SwellIcons
+
 class SwellLookAndFeel : public juce::LookAndFeel_V4
 {
 public:
-    SwellLookAndFeel()
+    SwellLookAndFeel() { refreshColours(); }
+
+    // After a theme change
+    void refreshColours()
     {
         using namespace SwellColours;
         setColour (juce::ResizableWindow::backgroundColourId, background);
@@ -51,72 +232,48 @@ public:
         setColour (juce::ComboBox::arrowColourId, dim);
         setColour (juce::PopupMenu::backgroundColourId, panelLight);
         setColour (juce::PopupMenu::textColourId, text);
-        setColour (juce::PopupMenu::highlightedBackgroundColourId, activePad);
-        setColour (juce::PopupMenu::highlightedTextColourId, background);
+        setColour (juce::PopupMenu::headerTextColourId, accent);
+        setColour (juce::PopupMenu::highlightedBackgroundColourId, accent);
+        setColour (juce::PopupMenu::highlightedTextColourId, backgroundLow);
         setColour (juce::TextButton::buttonColourId, buttonFace);
-        setColour (juce::TextButton::buttonOnColourId, activePad);
+        setColour (juce::TextButton::buttonOnColourId, accent);
         setColour (juce::TextButton::textColourOffId, text);
-        setColour (juce::TextButton::textColourOnId, background);
+        setColour (juce::TextButton::textColourOnId, backgroundLow);
         setColour (juce::Slider::textBoxTextColourId, text);
         setColour (juce::Slider::textBoxOutlineColourId, juce::Colours::transparentBlack);
         setColour (juce::Slider::textBoxBackgroundColourId, juce::Colours::transparentBlack);
         setColour (juce::Slider::backgroundColourId, control);
-        setColour (juce::Slider::trackColourId, orange.withAlpha (0.85f));
-        setColour (juce::Slider::thumbColourId, orange);
+        setColour (juce::Slider::trackColourId, accent);
+        setColour (juce::Slider::thumbColourId, accent);
         setColour (juce::Label::textColourId, dim);
         setColour (juce::TooltipWindow::backgroundColourId, panelLight);
         setColour (juce::TooltipWindow::textColourId, text);
         setColour (juce::TooltipWindow::outlineColourId, border);
-    }
-
-    void drawRotarySlider (juce::Graphics& g, int x, int y, int width, int height, float pos,
-                           float startAngle, float endAngle, juce::Slider& slider) override
-    {
-        using namespace SwellColours;
-        const auto bounds = juce::Rectangle<float> ((float) x, (float) y, (float) width, (float) height).reduced (4.0f);
-        const float radius = juce::jmin (bounds.getWidth(), bounds.getHeight()) * 0.5f;
-        const auto centre = bounds.getCentre();
-        const float lineW = radius * 0.14f;
-        const float arcR = radius - lineW * 0.5f;
-        const float angle = startAngle + pos * (endAngle - startAngle);
-        const juce::PathStrokeType stroke (lineW, juce::PathStrokeType::curved, juce::PathStrokeType::rounded);
-
-        juce::Path bg;
-        bg.addCentredArc (centre.x, centre.y, arcR, arcR, 0.0f, startAngle, endAngle, true);
-        g.setColour (track);
-        g.strokePath (bg, stroke);
-
-        juce::Path value;
-        value.addCentredArc (centre.x, centre.y, arcR, arcR, 0.0f, startAngle, angle, true);
-        g.setColour (slider.isEnabled() ? orange : orange.withAlpha (0.3f));
-        g.strokePath (value, stroke);
-
-        const float knobR = radius * 0.68f;
-        g.setColour (juce::Colour (0xff1d1e22));
-        g.fillEllipse (centre.x - knobR, centre.y - knobR, knobR * 2.0f, knobR * 2.0f);
-        g.setColour (juce::Colour (0xff2b2c31));
-        g.drawEllipse (centre.x - knobR, centre.y - knobR, knobR * 2.0f, knobR * 2.0f, 1.0f);
-
-        g.setColour (slider.isEnabled() ? text : dim);
-        g.drawLine ({ centre.getPointOnCircumference (knobR * 0.35f, angle), centre.getPointOnCircumference (knobR * 0.85f, angle) }, 2.5f);
+        setColour (juce::AlertWindow::backgroundColourId, panel);
+        setColour (juce::AlertWindow::textColourId, text);
+        setColour (juce::AlertWindow::outlineColourId, border);
+        setColour (juce::TextEditor::backgroundColourId, control);
+        setColour (juce::TextEditor::textColourId, text);
+        setColour (juce::TextEditor::outlineColourId, border);
+        setColour (juce::TextEditor::focusedOutlineColourId, accent);
+        setColour (juce::TextEditor::highlightColourId, accent.withAlpha (0.35f));
+        setColour (juce::CaretComponent::caretColourId, accent);
     }
 
     void drawComboBox (juce::Graphics& g, int width, int height, bool, int, int, int, int, juce::ComboBox& box) override
     {
         using namespace SwellColours;
         const auto r = juce::Rectangle<float> (0.0f, 0.0f, (float) width, (float) height).reduced (0.5f);
-        g.setColour (box.findColour (juce::ComboBox::backgroundColourId));
-        g.fillRoundedRectangle (r, 6.0f);
-        g.setColour (border);
-        g.drawRoundedRectangle (r, 6.0f, 1.0f);
+        drawSurface (g, r, box.isMouseOver (true) ? control.brighter (0.08f) : control, 7.0f,
+                     box.hasKeyboardFocus (true) ? accent.withAlpha (0.7f) : border);
 
         const float ax = (float) width - 14.0f, ay = (float) height * 0.5f;
         juce::Path arrow;
         arrow.startNewSubPath (ax - 3.5f, ay - 1.5f);
         arrow.lineTo (ax, ay + 2.0f);
         arrow.lineTo (ax + 3.5f, ay - 1.5f);
-        g.setColour (box.findColour (juce::ComboBox::arrowColourId));
-        g.strokePath (arrow, juce::PathStrokeType (1.3f));
+        g.setColour (accent.withAlpha (box.isEnabled() ? 0.9f : 0.3f));
+        g.strokePath (arrow, juce::PathStrokeType (1.6f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
     }
 
     juce::Font getComboBoxFont (juce::ComboBox&) override { return swellFont (14.0f); }
@@ -129,21 +286,43 @@ public:
 
     juce::Font getPopupMenuFont() override { return swellFont (14.0f); }
 
+    void drawPopupMenuBackground (juce::Graphics& g, int width, int height) override
+    {
+        using namespace SwellColours;
+        g.fillAll (panelLight);
+        g.setColour (border);
+        g.drawRect (0, 0, width, height);
+    }
+
     void drawButtonBackground (juce::Graphics& g, juce::Button& button, const juce::Colour& base, bool over, bool down) override
     {
         using namespace SwellColours;
         const auto r = button.getLocalBounds().toFloat().reduced (0.5f);
         const bool on = button.getToggleState();
 
-        auto colour = on ? button.findColour (juce::TextButton::buttonOnColourId) : base;
-        if (over) colour = colour.brighter (0.08f);
+        if (on)
+        {
+            // Lit: the theme gradient with a soft glow
+            juce::Path shape;
+            shape.addRoundedRectangle (r.reduced (1.0f), 7.0f);
+            juce::DropShadow (accent.withAlpha (0.35f), 10, {}).drawForPath (g, shape);
+            g.setGradientFill (themeGradient (r));
+            g.fillRoundedRectangle (r, 7.0f);
+            if (over || down)
+            {
+                g.setColour (juce::Colours::white.withAlpha (down ? 0.0f : 0.12f));
+                g.fillRoundedRectangle (r, 7.0f);
+            }
+            g.setGradientFill (juce::ColourGradient (juce::Colours::white.withAlpha (0.22f), 0.0f, r.getY(),
+                                                    juce::Colours::transparentWhite, 0.0f, r.getCentreY(), false));
+            g.fillRoundedRectangle (r.reduced (1.0f), 6.0f);
+            return;
+        }
+
+        auto colour = base;
+        if (over) colour = colour.brighter (0.1f);
         if (down) colour = colour.darker (0.1f);
-
-        g.setColour (colour);
-        g.fillRoundedRectangle (r, 6.0f);
-
-        g.setColour (on ? accent.withAlpha (0.65f) : border);
-        g.drawRoundedRectangle (r, 6.0f, 1.0f);
+        drawSurface (g, r, colour, 7.0f, over ? accent.withAlpha (0.45f) : border);
     }
 
     void drawLinearSlider (juce::Graphics& g, int x, int y, int w, int h, float pos, float minPos,
@@ -156,17 +335,41 @@ public:
         }
         using namespace SwellColours;
         auto r = juce::Rectangle<float> ((float) x, (float) y, (float) w, (float) h).reduced (0.5f);
-        g.setColour (control);
-        g.fillRoundedRectangle (r, 5.0f);
-        g.setColour (border);
-        g.drawRoundedRectangle (r, 5.0f, 1.0f);
-        auto strip = r.reduced (6.0f, 3.0f).removeFromBottom (2.0f);
+        drawSurface (g, r, slider.isMouseOverOrDragging() ? control.brighter (0.08f) : control, 7.0f, border);
+        auto strip = r.reduced (7.0f, 4.0f).removeFromBottom (3.0f);
         const float fraction = (float) slider.valueToProportionOfLength (slider.getValue());
         g.setColour (track);
-        g.fillRoundedRectangle (strip, 1.0f);
-        g.setColour (slider.findColour (juce::Slider::trackColourId));
-        g.fillRoundedRectangle (strip.withWidth (strip.getWidth() * fraction), 1.0f);
+        g.fillRoundedRectangle (strip, 1.5f);
+        if (fraction > 0.0f)
+        {
+            g.setGradientFill (themeGradient (strip));
+            g.fillRoundedRectangle (strip.withWidth (juce::jmax (3.0f, strip.getWidth() * fraction)), 1.5f);
+        }
     }
 
     juce::Font getTextButtonFont (juce::TextButton&, int) override { return swellFont (13.0f, true); }
+};
+
+// A button that shows an icon (UNDO, REDO, PLAY / STOP, settings, delete)
+class IconButton : public juce::Button
+{
+public:
+    IconButton (const juce::String& name, SwellIcons::Kind icon, SwellIcons::Kind iconWhenOn = SwellIcons::undo)
+        : juce::Button (name), kind (icon), kindOn (iconWhenOn == SwellIcons::undo ? icon : iconWhenOn)
+    {
+        setTooltip (name);
+    }
+
+    void paintButton (juce::Graphics& g, bool over, bool down) override
+    {
+        using namespace SwellColours;
+        getLookAndFeel().drawButtonBackground (g, *this, findColour (juce::TextButton::buttonColourId), over && isEnabled(), down);
+        const bool on = getToggleState();
+        auto colour = on ? backgroundLow : (isEnabled() ? SwellColours::text : dim.withAlpha (0.35f));
+        const float size = (float) juce::jmin (getWidth(), getHeight()) * 0.52f;
+        SwellIcons::draw (g, on ? kindOn : kind, getLocalBounds().toFloat().withSizeKeepingCentre (size, size), colour);
+    }
+
+private:
+    SwellIcons::Kind kind, kindOn;
 };

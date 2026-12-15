@@ -7,15 +7,18 @@ using namespace juce;
 namespace
 {
 const Identifier progressionId ("PROGRESSION"), chordId ("CHORD"), rootId ("root"), intervalsId ("intervals"), beatsId ("beats"), baseKeyId ("baseKey"), symbolId ("symbol"),
-                 inversionId ("inversion"), octaveId ("octave"), dragContentId ("dragContent");
+                 inversionId ("inversion"), octaveId ("octave"), mutedId ("muted"), dragContentId ("dragContent");
 
 ValueTree toTree (const ChordEngine::ChordItem& c)
 {
     StringArray iv;
     for (int i : c.intervals)
         iv.add (String (i));
+    StringArray muted;
+    for (int k : c.muted)
+        muted.add (String (k));
     return ValueTree (chordId, { { rootId, c.root }, { intervalsId, iv.joinIntoString (",") }, { beatsId, c.beats }, { symbolId, c.symbol },
-                                 { inversionId, c.inversion }, { octaveId, c.octave } });
+                                 { inversionId, c.inversion }, { octaveId, c.octave }, { mutedId, muted.joinIntoString (",") } });
 }
 
 ChordEngine::ChordItem fromTree (const ValueTree& t)
@@ -23,9 +26,11 @@ ChordEngine::ChordItem fromTree (const ValueTree& t)
     ChordEngine::ChordItem c;
     c.root = jlimit (0, 11, (int) t[rootId]);
     c.symbol = t[symbolId].toString();
-    c.beats = jlimit (1, 16, (int) t[beatsId]);
+    c.beats = ChordEngine::snapBeats ((double) t[beatsId]);
     c.inversion = jlimit (0, 3, (int) t.getProperty (inversionId, 0));
-    c.octave = jlimit (-1, 1, (int) t.getProperty (octaveId, 0));
+    c.octave = jlimit (-2, 2, (int) t.getProperty (octaveId, 0));
+    for (const auto& s : StringArray::fromTokens (t.getProperty (mutedId).toString(), ",", {}))
+        c.muted.push_back (s.getIntValue());
     for (const auto& s : StringArray::fromTokens (t[intervalsId].toString(), ",", {}))
         c.intervals.push_back (s.getIntValue());
     return c;
@@ -196,10 +201,37 @@ void SwellChordMotionProcessor::replaceChord (int index, const ChordEngine::Chor
     target.copyPropertiesFrom (toTree (stored), &undoManager);
 }
 
-void SwellChordMotionProcessor::setChordBeats (int index, int beats)
+void SwellChordMotionProcessor::setChordBeats (int index, double beats)
 {
     undoManager.beginNewTransaction();
-    progressionTree().getChild (index).setProperty (beatsId, jlimit (1, 16, beats), &undoManager);
+    progressionTree().getChild (index).setProperty (beatsId, ChordEngine::snapBeats (beats), &undoManager);
+}
+
+void SwellChordMotionProcessor::toggleNote (int chordIndex, int key)
+{
+    auto chord = progressionTree().getChild (chordIndex);
+    if (! chord.isValid()) return;
+    auto muted = StringArray::fromTokens (chord.getProperty (mutedId).toString(), ",", {});
+    if (muted.contains (String (key))) muted.removeString (String (key));
+    else muted.add (String (key));
+    undoManager.beginNewTransaction();
+    chord.setProperty (mutedId, muted.joinIntoString (","), &undoManager);
+}
+
+void SwellChordMotionProcessor::restoreNotes()
+{
+    undoManager.beginNewTransaction();
+    for (auto chord : progressionTree())
+        if (chord.getProperty (mutedId).toString().isNotEmpty())
+            chord.setProperty (mutedId, String(), &undoManager);
+}
+
+int SwellChordMotionProcessor::countDeletedNotes() const
+{
+    int count = 0;
+    for (const auto& chord : getProgression())
+        count += (int) chord.muted.size();
+    return count;
 }
 
 void SwellChordMotionProcessor::setProgression (const ChordEngine::Progression& prog)
@@ -629,14 +661,11 @@ void SwellChordMotionProcessor::setDragContent (MidiContent content)
 bool SwellChordMotionProcessor::writeMidiTo (OutputStream& dest, MidiContent content, const ChordEngine::Progression* only) const
 {
     const int style = getChoice ("style");
-    const int strength = getChoice ("velocity");
     const auto voicing = getVoicing();
     const auto prog = only != nullptr ? *only : progressionInKey (ChordEngine::keyPitch (voicing.key));
     if (prog.empty()) return false;
-    std::vector<ChordEngine::NoteEvent> evs;
+    const auto evs = renderLoop (&prog);
     const double length = ChordEngine::loopLength (prog, style);
-    ChordEngine::StyleRenderer renderer;
-    renderer.collect (0.0, length, prog, voicing, style, getArpSettings(), evs);
 
     constexpr int ticksPerBeat = ChordEngine::midiTicksPerQuarter;
     const auto& ts = ChordEngine::styleDef (style).time;
@@ -662,7 +691,7 @@ bool SwellChordMotionProcessor::writeMidiTo (OutputStream& dest, MidiContent con
         const double t = e.ppq * ticksPerBeat;
         if (e.kind == Kind::expression)     seq.addEvent (MidiMessage::controllerEvent (e.channel, 11, e.value), t);
         else if (e.kind == Kind::pitchBend) seq.addEvent (MidiMessage::pitchWheel (e.channel, e.value), t);
-        else if (e.on)                      seq.addEvent (MidiMessage::noteOn (e.channel, e.note, (uint8) ChordEngine::scaledVelocity (e.value, strength)), t);
+        else if (e.on)                      seq.addEvent (MidiMessage::noteOn (e.channel, e.note, (uint8) e.value), t);
         else                                seq.addEvent (MidiMessage::noteOff (e.channel, e.note), t);
     }
 
@@ -676,6 +705,21 @@ bool SwellChordMotionProcessor::writeMidiTo (OutputStream& dest, MidiContent con
         midiFile.addTrack (seq);
     }
     return midiFile.writeTo (dest, twoTracks ? 1 : 0);
+}
+
+std::vector<ChordEngine::NoteEvent> SwellChordMotionProcessor::renderLoop (const ChordEngine::Progression* only, bool keepMuted) const
+{
+    const int style = getChoice ("style");
+    const int strength = getChoice ("velocity");
+    const auto voicing = getVoicing();
+    const auto prog = only != nullptr ? *only : progressionInKey (ChordEngine::keyPitch (voicing.key));
+    if (prog.empty()) return {};
+    // Same render as the live loop (StyleRenderer), from 0 to the end of one loop
+    auto loop = ChordEngine::renderProgression (prog, voicing, style, getArpSettings(), 1, keepMuted);
+    for (auto& e : loop)
+        if (e.kind == ChordEngine::NoteEvent::noteEvent && e.on)
+            e.value = ChordEngine::scaledVelocity (e.value, strength);
+    return loop;
 }
 
 File SwellChordMotionProcessor::exportMidiFile (const File& folder) const

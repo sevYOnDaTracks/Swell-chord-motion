@@ -495,7 +495,10 @@ inline std::vector<double> chordBoundaries (const Progression& prog, int styleIn
     for (const auto& c : prog)
     {
         cumulative += c.beats;
-        const double beats = std::floor (cumulative * ts.beats / 4.0 + 0.5);
+        const double scaled = cumulative * ts.beats / 4.0;
+        // Whole lengths round to the bar's beats like OneMotion; half beats stay where they are
+        const bool whole = std::abs (cumulative - std::round (cumulative)) < 1.0e-9;
+        const double beats = whole ? std::floor (scaled + 0.5) : std::round (scaled * 2.0) / 2.0;
         bounds.push_back (beats * ts.beatScale);
     }
     return bounds;
@@ -946,7 +949,7 @@ struct Note
 // One loop of the progression in the given style, in quarter notes from 0 to totalBeats
 // keptLoop = 1: a loop as it sounds when the progression repeats (0 = the very first one, for tests)
 inline std::vector<NoteEvent> renderProgression (const Progression& prog, const Voicing& voicing, int styleIndex, const ArpSettings& arp,
-                                                 int keptLoop = 1)
+                                                 int keptLoop = 1, bool keepMuted = false)
 {
     using namespace detail;
     std::vector<NoteEvent> out;
@@ -960,10 +963,22 @@ inline std::vector<NoteEvent> renderProgression (const Progression& prog, const 
     const bool styleSustain = style.sustain != Sustain::none;
     const PartInfo chordInfo = analyse (chordPart);
 
-    const int beatDiv = beatDivFor (chordPart, bassPart, ts, style.shuffle);
+    const auto bounds = chordBoundaries (prog, styleIndex);
+    int beatDiv = beatDivFor (chordPart, bassPart, ts, style.shuffle);
+    // A chord of 1.5 beats needs a tick on the half beat (only Waltz lacks one)
+    auto onGrid = [&bounds, &ts] (int div)
+    {
+        for (double b : bounds)
+        {
+            const double t = b / (ts.beatScale / div);
+            if (std::abs (t - std::round (t)) > 1.0e-6) return false;
+        }
+        return true;
+    };
+    while (beatDiv < 96 && ! onGrid (beatDiv))
+        beatDiv *= 2;
     const double tick = ts.beatScale / beatDiv;   // quarter notes
     const int ticksPerBar = ts.beats * beatDiv;
-    const auto bounds = chordBoundaries (prog, styleIndex);
     const double loopEnd = bounds.back();
 
     // Chord spans in ticks
@@ -1353,8 +1368,25 @@ inline std::vector<NoteEvent> renderProgression (const Progression& prog, const 
         }
         on = juce::jlimit (0.0, std::max (0.0, off - 0.01), on);
 
-        out.push_back ({ on, n.pitch, true, vel, NoteEvent::noteEvent, channel });
-        out.push_back ({ off, n.pitch, false, 0, NoteEvent::noteEvent, channel });
+        // Notes deleted in the Result view, by chord (where the note was meant to start)
+        const double planned = n.start - from;
+        int owner = 0;
+        while (owner + 1 < (int) prog.size() && planned >= bounds[(size_t) owner + 1] - 1.0e-9)
+            ++owner;
+        const int key = muteKey (planned - bounds[(size_t) owner], n.part, n.pitch - keyPitch (voicing.key));
+        const auto& muted = prog[(size_t) owner].muted;
+        const bool isMuted = std::find (muted.begin(), muted.end(), key) != muted.end();
+        if (isMuted && ! keepMuted)
+            continue;
+
+        NoteEvent start { on, n.pitch, true, vel, NoteEvent::noteEvent, channel };
+        start.chord = owner;
+        start.key = key;
+        start.muted = isMuted;
+        out.push_back (start);
+        NoteEvent stop { off, n.pitch, false, 0, NoteEvent::noteEvent, channel };
+        stop.muted = isMuted;
+        out.push_back (stop);
     }
 
     const double from = keptLoop * loopEnd, to = from + loopEnd;
