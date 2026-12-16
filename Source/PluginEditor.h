@@ -20,14 +20,14 @@ private:
     bool held = false;
 };
 
-// One cell of the "Chords in <scale>" palette: click to hear, drag (or double-click) to add
-class PaletteCell : public juce::Component
+// One cell of the "Chords in <scale>" palette: click to hear, drag it into the progression to add it
+class PaletteCell : public juce::Component, public juce::SettableTooltipClient
 {
 public:
     PaletteCell (SwellChordMotionProcessor& p, bool isTriadRow) : preview (p), bold (isTriadRow) {}
 
-    void setChord (std::optional<ChordEngine::ChordItem>, const juce::String& name);
-    std::function<void (const ChordEngine::ChordItem&)> onAdd;
+    void setChord (std::optional<ChordEngine::ChordItem>, const juce::String& name, const juce::String& degree = {},
+                   juce::Colour tint = {});
 
     void paint (juce::Graphics&) override;
     void mouseEnter (const juce::MouseEvent&) override { repaint(); }
@@ -35,12 +35,12 @@ public:
     void mouseDown (const juce::MouseEvent&) override;
     void mouseUp (const juce::MouseEvent&) override;
     void mouseDrag (const juce::MouseEvent&) override;
-    void mouseDoubleClick (const juce::MouseEvent&) override;
 
 private:
     ChordPreview preview;
     std::optional<ChordEngine::ChordItem> chord;
-    juce::String name;
+    juce::String name, degree;
+    juce::Colour tint;
 public:
     void release();
     std::function<void (PaletteCell*)> onPress;
@@ -62,9 +62,12 @@ public:
     std::function<void()> onSelectionChanged;
 
     void paint (juce::Graphics&) override;
+    void mouseMove (const juce::MouseEvent&) override;
+    void mouseExit (const juce::MouseEvent&) override;
     void mouseDown (const juce::MouseEvent&) override;
     void mouseUp (const juce::MouseEvent&) override;
     void mouseDrag (const juce::MouseEvent&) override;
+    bool keyPressed (const juce::KeyPress&) override;   // Cmd+Z, Cmd+Shift+Z, Delete, Cmd+D, arrows
 
     bool isInterestedInDragSource (const SourceDetails&) override;
     void itemDragMove (const SourceDetails&) override;
@@ -75,6 +78,7 @@ private:
     juce::Rectangle<float> blockBounds (int index) const;
     float pixelsPerBeat() const;
     int blockAt (juce::Point<float>) const;
+    int edgeAt (juce::Point<float>) const;   // block whose right edge is under the mouse (drag it to resize)
     int insertIndexFor (float x) const;
     void select (int index);
     void showMenu (int index);
@@ -82,7 +86,34 @@ private:
     SwellChordMotionProcessor& proc;
     ChordPreview preview;
     ChordEngine::Progression items;
-    int selected = -1, playing = -1, insertMarker = -1;
+    int selected = -1, playing = -1, insertMarker = -1, hoverEdge = -1;
+    int resizing = -1;                // block being resized by its right edge
+    double resizeStartBeats = 0.0;
+    float frozenPixelsPerBeat = 0.0f; // the scale stays put while a block is resized
+};
+
+// [ CAPTION  -  value  + ]: changes a setting of the selected chord (duration, octave, inversion)
+class ValueStepper : public juce::Component, public juce::SettableTooltipClient
+{
+public:
+    explicit ValueStepper (const juce::String& captionText) : caption (captionText) {}
+    void setValueText (const juce::String& t) { if (t != value) { value = t; repaint(); } }
+    std::function<void (int direction)> onStep;
+
+    void paint (juce::Graphics&) override;
+    void mouseMove (const juce::MouseEvent& e) override { setHover (zoneAt (e.position.x)); }
+    void mouseExit (const juce::MouseEvent&) override { setHover (0); }
+    void mouseDown (const juce::MouseEvent& e) override;
+    void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
+    void enablementChanged() override { repaint(); }
+
+private:
+    int zoneAt (float x) const;   // -1 = minus, +1 = plus, 0 = elsewhere
+    void setHover (int zone) { if (zone != hover) { hover = zone; repaint(); } }
+    juce::Rectangle<float> minusArea() const, plusArea() const;
+    juce::String caption, value;
+    int hover = 0;
+    float wheel = 0.0f;
 };
 
 // Drag this into the DAW to drop the progression as a .mid file; click to show the file
@@ -121,13 +152,16 @@ public:
     void paint (juce::Graphics&) override;
     void mouseMove (const juce::MouseEvent&) override;
     void mouseExit (const juce::MouseEvent&) override;
+    void mouseDown (const juce::MouseEvent&) override;   // deletes the note, or brings a deleted one back
     void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
     juce::String selection;
 private:
-    struct Note { double start, end; int pitch, velocity, channel; };
+    struct Note { double start, end; int pitch, velocity, channel, chord, key; bool muted; };
     juce::Rectangle<float> boundsFor (const Note&) const;
+    int noteAt (juce::Point<float>) const;
     SwellChordMotionProcessor& proc;
     std::vector<Note> notes;
+    int hovered = -1;
     int low = 24, high = 72;
     double offset = 0, length = 0;
     juce::String signature;
@@ -144,7 +178,32 @@ public:
     void paint (juce::Graphics&) override;
     void resized() override;
 
+    // A chord dragged out of the window (palette or progression) drops as a MIDI file in the DAW
+    bool shouldDropFilesWhenDraggedExternally (const juce::DragAndDropTarget::SourceDetails&,
+                                               juce::StringArray& files, bool& canMoveFiles) override;
+
+    // Everything is laid out at this size, then scaled to the window (resizable, same proportions)
+    static constexpr int baseWidth = 1000, baseHeight = 610;
+
 private:
+    struct ScaledContent : public juce::Component
+    {
+        std::function<void (juce::Graphics&)> painter;
+        void paint (juce::Graphics& g) override { if (painter) painter (g); }
+    };
+    ScaledContent content;
+    bool sizeRestored = false;
+    void layoutContent();
+    void paintContent (juce::Graphics&);
+
+    void showPresets();
+    void askPresetName();
+    void showDragContent();
+    void showSettings();       // theme colour and window size
+    void applyThemeColours();
+    int lastThemeVersion = -1;
+    void stepSelected (int what, int direction);   // 0 = duration, 1 = octave, 2 = inversion
+
     void timerCallback() override;
     void refreshPalette();
     void updateEditButtons();
@@ -158,8 +217,11 @@ private:
     SwellLookAndFeel lnf;
     juce::TooltipWindow tooltipWindow { this, 600 };   // without it, setTooltip() shows nothing
 
-    juce::TextButton playButton { swell::tr ("PLAY", "LECTURE", "TOCAR") }, undoButton { swell::tr ("UNDO", "ANNULER", "DESHACER") },
-                     redoButton { swell::tr ("REDO", "REFAIRE", "REHACER") };
+    IconButton playButton { swell::tr ("Play / stop", "Lecture / arrêt", "Reproducir / parar"), SwellIcons::play, SwellIcons::stop },
+               undoButton { swell::tr ("Undo (Cmd+Z)", "Annuler (Cmd+Z)", "Deshacer (Cmd+Z)"), SwellIcons::undo },
+               redoButton { swell::tr ("Redo (Cmd+Shift+Z)", "Rétablir (Cmd+Maj+Z)", "Rehacer (Cmd+Mayús+Z)"), SwellIcons::redo },
+               settingsButton { swell::tr ("Settings: theme colour, window size", "Paramètres : couleur du thème, taille de la fenêtre",
+                                           "Ajustes: color del tema, tamaño de la ventana"), SwellIcons::gear };
     juce::Slider volSlider, bpmSlider, velocitySlider;
     juce::ComboBox instrBox, styleBox, keyBox, scaleBox, effectBox;
     juce::Label volLabel, instrLabel, styleLabel, scaleLabel, effectLabel, bpmLabel, velocityLabel;
@@ -172,26 +234,37 @@ private:
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> arpMirrorAttachment;
 
     // Plays along with the DAW transport, or only with PLAY (plug-in only, hidden in the Standalone)
-    juce::TextButton followHostButton { swell::tr ("FOLLOW DAW", "SUIVRE DAW", "SEGUIR DAW") };
+    SwitchButton followHostButton { swell::tr ("DAW SYNC", "SYNCHRO DAW", "SINCRO DAW") };
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> followHostAttachment;
 
     // Takes the key found by Swell Key (see SwellLink.h)
-    juce::TextButton swellKeyButton { "SWELL KEY" };
+    juce::TextButton swellKeyButton { swell::tr ("LINK TO SWELL KEY", "LIER À SWELL KEY", "VINCULAR A SWELL KEY") };
     juce::uint32 swellKeyFlashUntil = 0;
     void useSwellKey();
 
     ChordKeyboard keyboard;
 
     juce::TextButton chordsTab { swell::tr ("Chords", "Accords", "Acordes") }, resultTab { swell::tr ("Result", "Résultat", "Resultado") },
-                     holdButton { swell::tr ("Hold", "Tenir", "Mantener") }, rangesButton { swell::tr ("Ranges", "Registres", "Registros") };
+                     holdButton { swell::tr ("Hold", "Tenir", "Mantener") }, rangesButton { swell::tr ("Ranges", "Registres", "Registros") },
+                     restoreButton;   // Result view: brings back the deleted notes
+
+    // PRESETS menu, VOICING, HUMAN and STRUM, and what DRAG MIDI drops
+    juce::TextButton presetsButton { juce::String ("PRESETS ") + juce::String::fromUTF8 ("\xe2\x96\xbe") },
+                     dragContentButton { juce::String::fromUTF8 ("\xe2\x96\xbe") };
+    juce::ComboBox voicingBox;
+    juce::Slider humanizeSlider, strumSlider;
+    juce::Label voicingLabel, humanizeLabel, strumLabel;
     juce::String paletteTitle;
     void showResult (bool);
     bool resultVisible = false;
     ResultRoll resultRoll;
     std::vector<std::unique_ptr<PaletteCell>> cells;   // 4 rows x 7 degrees
 
-    juce::TextButton editButton { swell::tr ("Edit", "Modifier", "Editar") }, shorterButton { "-" }, longerButton { "+" },
-                     deleteButton { swell::tr ("DELETE", "SUPPRIMER", "BORRAR") }, clearButton { swell::tr ("CLEAR", "EFFACER", "LIMPIAR") };
+    juce::TextButton editButton { swell::tr ("EDIT", "MODIFIER", "EDITAR") }, clearButton { swell::tr ("CLEAR", "EFFACER", "LIMPIAR") };
+    IconButton deleteButton { swell::tr ("Delete the selected chord (Delete key)", "Supprimer l'accord choisi (touche Suppr)",
+                                         "Borrar el acorde elegido (tecla Supr)"), SwellIcons::trash };
+    ValueStepper durationStepper { swell::tr ("LENGTH", "DURÉE", "DURACIÓN") }, octaveStepper { "OCTAVE" },
+                 inversionStepper { swell::tr ("INV.", "RENV.", "INV.") };
     ProgressionLane lane;
     MidiDragButton midiButton;
 

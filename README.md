@@ -21,17 +21,24 @@ Le fonctionnement s'inspire du [Chord Player de OneMotion](https://www.onemotion
 
 | | |
 |---|---|
-| **Palette d'accords** | Tous les accords de la gamme choisie, sur 4 lignes : sus2, accords de base, sus4 et 7e |
+| **Palette d'accords** | Tous les accords de la gamme choisie, sur 4 lignes : sus2, accords de base, sus4 et 7e. Un clic pour écouter, un glisser-déposer pour ajouter à la progression. Chaque accord affiche son degré |
 | **17 écritures de tonalité × 49 modes** | Les 8 gammes de base et leurs modes, avec des choix distincts pour C#/Db, D#/Eb, F#/Gb, G#/Ab et A#/Bb |
-| **Chord progression** | Glisser-déposer, réorganisation des blocs, durée par accord (1 à 16 temps), Undo / Redo |
+| **Progression** | Glisser-déposer, réorganisation des blocs, Undo / Redo. Durée par demi-temps (0,5 à 16 temps) : tirer le bord droit d'un accord, **DURÉE − / +** ou le menu **MODIFIER**. **OCTAVE** (−2 à +2) et **RENV.** (0 à 3) règlent l'accord choisi |
 | **57 styles OneMotion** | Les mêmes styles que le Chord Player de OneMotion (Once, Basic 1-4, Pop 1-4, Dance, Rock 1-4, Swing, Waltz, Jazz Waltz, Reggae, Salsa, Bossa Nova, Samba, Merengue, Cumbia, Reggaeton, Tango, Flamenco 1-3, Ragtime, Country, Polyrhythm, Straddle run, Strumming, Boogie, Funk 1-5, Melodic 1-8, Mod 1-4), joués avec les mêmes règles : swing, sustain, anticipations, 3/4 et 6/8. Vérifiés note par note contre le site |
-| **Arpèges** | 21 patterns façon OneMotion (`Arp 1-3-2-4`, `Arp x-1-2`, `Arp 1-2-3-4-3-2`, `Split 13-2`…), step 1/4 → 1/16T, option Mirror. Remplace la partie accords du style, la basse du style est gardée |
+| **Arpèges** | 21 patterns façon OneMotion (`Arp 1-3-2-4`, `Arp x-1-2`, `Arp 1-2-3-4-3-2`, `Split 13-2`…) et 7 picking de guitare (`Guitare 1-3-4-5-6-5-4-3`…), step 1/4 → 1/16T, option Mirror. Remplace la partie accords du style, la basse du style est gardée |
+| **VOICING** | **Serré** (le voicing de référence), **Enchaîné** (chaque accord prend le renversement le plus proche du précédent), **Ouvert** (voicing écarté), **Guitare** (formes d'accords d'une guitare en accordage standard, de Mi2 à Mi4 : la progression entière est revoicée d'un coup, fichier MIDI compris, et les arpèges jouent corde par corde). Dans **Edit**, chaque accord a aussi son renversement et son octave |
+| **HUMAIN et STRUM** | **HUMAIN** décale un peu le placement et la vélocité de chaque note, comme un vrai musicien, toujours de la même façon (la lecture et le fichier MIDI sont identiques). **STRUM** égrène les notes de l'accord du grave à l'aigu |
+| **PRESETS** | 41 progressions toutes prêtes, chargées dans ta tonalité : Trap & Drill, R&B & Néo-soul, Lo-fi & Jazz, Afro & Amapiano, Pop & EDM, Émotion, Latino & Dancehall, Gospel & Soul. **Enregistrer comme preset** garde la progression et les réglages du son dans `Documents/Swell Chord Motion/Presets` |
+| **Degrés** | Chaque accord de la palette et de la progression affiche son degré (I, ii, bVI, vii°…) |
+| **Supprimer des notes** | Dans **Résultat**, un clic sur une note la supprime (lecture et MIDI) ; elle reste en pointillés, un autre clic la remet. Cmd+Z marche aussi, **REMETTRE** les ramène toutes. La suppression suit l'accord quand on le déplace ou qu'on change de tonalité |
+| **Raccourcis** | Dans la progression : Cmd+Z / Cmd+Maj+Z, Suppr, Cmd+D pour dupliquer, flèches gauche et droite |
+| **Fenêtre et thème** | Redimensionnable de 700 à 1600 pixels de large, la taille est gardée avec le projet. Le bouton ⚙ choisit la couleur du thème (Orange Swell, Cyan océan, Ultra violet, Rose néon, Émeraude, Or), gardée pour tous les projets, et la taille (80 à 150 %) |
 | **Accords et registre** | Les accords, leurs altérations et les cases vides suivent la palette OneMotion. Les plages de notes suivent la tonalité. Chaque accord est joué autour de sa fondamentale, la quinte en dessous (en Do : Am = Mi–La–Do, G = Ré–Sol–Si, F = Do–Fa–La), et sa hauteur suit son degré : de la tonique (I) au VII, accords et basse montent toujours, dans toutes les gammes, et un accord sonne à la même hauteur à chaque fois qu’il revient. Avec **Once**, le réglage initial reprend le projet de référence : en Fa♯ majeur, l’accord **B** joue **Fa♯3–Si3–Ré♯4** sur une basse **Si1**. **Ranges** permet de choisir séparément le début de la plage des accords ou de la basse et de revenir au réglage de référence. **Edit** donne accès à 82 types d’accords, dont add9, mmaj7 et 13#11 |
 | **Instruments intégrés** | Piano, E-Piano, Organ, Pad, Pluck, Strings + reverb (Room, Hall, Church) |
 | **MIDI Out** | Pilote tes propres VST avec la progression |
-| **Synchro DAW** | Suit le tempo et la lecture de ton DAW. **FOLLOW DAW** éteint, la progression ne joue qu'avec **PLAY**, toujours au tempo du DAW |
-| **DRAG MIDI** | Exporte la progression en MIDI avec la vélocité de chaque note. **VEL** règle la force des attaques de 1 à 127 pour la lecture et le fichier. **Result** affiche les notes, en ambre pour les accords et en bleu pour la basse |
-| **SWELL KEY** | Un clic règle KEY et SCALE sur la gamme trouvée par le plugin Swell Key |
+| **Synchro DAW** | Interrupteur **DAW SYNC**, à côté du bouton lecture, allumé par défaut : la progression démarre et s'arrête avec ton DAW, sur sa mesure, et joue en entier même quand le DAW boucle (pattern d'1 mesure dans FL Studio, boucle d'Ableton). Le bouton lecture s'allume quand le DAW joue. Éteint, la progression ne joue qu'avec le bouton lecture, toujours au tempo du DAW |
+| **DRAG MIDI** | Exporte la progression en MIDI avec la vélocité de chaque note. Le bouton ▾ choisit ce qui est déposé : accords et basse sur une piste, sur deux pistes, accords seuls ou basse seule. Un accord glissé de la palette ou de la progression vers le DAW s'y dépose seul. **VEL** règle la force des attaques de 1 à 127 pour la lecture et le fichier. **Result** affiche les notes, en ambre pour les accords et en bleu pour la basse |
+| **LINK TO SWELL KEY** | Un clic règle KEY et SCALE sur la gamme trouvée par le plugin Swell Key |
 
 ## Utilisation
 
@@ -115,4 +122,4 @@ Source/
 
 ---
 
-<p align="center"><sub>Swell-audio · Chord Motion v1.5.1 · by @sevyondatracks</sub></p>
+<p align="center"><sub>Swell-audio · Chord Motion v1.6.0 · by @sevyondatracks</sub></p>

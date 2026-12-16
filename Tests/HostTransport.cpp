@@ -145,6 +145,68 @@ void checkCurrentChord()
     empty.collect (0.0, 1.0, {}, voicing, 0, {}, events);
     check (empty.chordAt (3.0) == -1, "An empty progression shows a chord");
 }
+void checkWholeProgression()
+{
+    // Pressing play in the DAW plays every chord of the progression, loop after loop, in every style
+    const Progression prog { { 0, { 0, 4, 7 }, 4, {} }, { 9, { 0, 3, 7 }, 4, "m" }, { 5, { 0, 4, 7 }, 4, {} }, { 7, { 0, 4, 7 }, 4, {} } };
+    for (int arp = 0; arp < 2; ++arp)
+        for (const auto& style : styleNames())
+        {
+            Session s;
+            choose (s.proc, "style", (float) styleNames().indexOf (style));
+            if (arp == 1) choose (s.proc, "arp", 1.0f);
+            s.proc.setProgression (prog);
+            const double loop = loopLength (s.proc.getProgression(), styleNames().indexOf (style));
+            std::set<std::pair<int, int>> heard;   // loop, chord
+            while (s.ppq < loop * 2.0)
+            {
+                const int at = chordAtTime (s.proc.getProgression(), styleNames().indexOf (style), s.ppq);
+                const int cycle = (int) (s.ppq / loop);
+                s.block (true);
+                if (s.noteOns > 0)
+                    heard.insert ({ cycle, at });
+            }
+            for (int cycle = 0; cycle < 2; ++cycle)
+                for (int chord = 0; chord < 4; ++chord)
+                    check (heard.count ({ cycle, chord }) == 1,
+                           style + (arp ? " (arp)" : "") + ": chord " + String (chord + 1) + " is silent in loop " + String (cycle + 1)
+                           + " while the DAW plays");
+        }
+}
+void checkDawLoop()
+{
+    // FL Studio plays an empty pattern as a 1-bar loop: the DAW position goes back to 0 every 4 beats.
+    // The whole progression must still play, on the DAW's beat, and a new play starts on the first chord.
+    const Progression prog { { 0, { 0, 4, 7 }, 4, {} }, { 9, { 0, 3, 7 }, 4, "m" }, { 5, { 0, 4, 7 }, 4, {} }, { 7, { 0, 4, 7 }, 4, {} } };
+    for (const char* style : { "Once", "Pop 1", "Waltz" })
+    {
+        Session s;
+        choose (s.proc, "style", (float) styleNames().indexOf (style));
+        s.proc.setProgression (prog);
+        const double barLoop = ChordEngine::styleDef (styleNames().indexOf (style)).time.numerator
+                               * 4.0 / ChordEngine::styleDef (styleNames().indexOf (style)).time.denominator;
+        std::set<int> heard;
+        double played = 0.0;
+        const double total = 2.0 * loopLength (s.proc.getProgression(), styleNames().indexOf (style));
+        while (played < total)
+        {
+            const double before = s.ppq;
+            s.block (true);
+            played += s.ppq - before;
+            if (s.noteOns > 0)
+                heard.insert (s.proc.currentChord.load());
+            if (s.ppq >= barLoop)
+                s.ppq -= barLoop;   // the pattern loops
+        }
+        check (heard.size() == 4, String (style) + ": a 1-bar DAW loop plays " + String ((int) heard.size()) + " chords out of 4");
+
+        // Stop, then play again from the start of the pattern: back to the first chord
+        s.block (false);
+        s.ppq = 0.0;
+        s.block (true);
+        check (s.proc.currentChord.load() == 0, String (style) + ": a new play does not start on the first chord");
+    }
+}
 } // namespace
 
 int main()
@@ -157,6 +219,8 @@ int main()
         checkOldProjectsFollowDaw();
         checkAudioRestart();
         checkCurrentChord();
+        checkWholeProgression();
+        checkDawLoop();
     }
     catch (const std::exception& e)
     {

@@ -6,14 +6,19 @@ using namespace juce;
 
 namespace
 {
-const Identifier progressionId ("PROGRESSION"), chordId ("CHORD"), rootId ("root"), intervalsId ("intervals"), beatsId ("beats"), baseKeyId ("baseKey"), symbolId ("symbol");
+const Identifier progressionId ("PROGRESSION"), chordId ("CHORD"), rootId ("root"), intervalsId ("intervals"), beatsId ("beats"), baseKeyId ("baseKey"), symbolId ("symbol"),
+                 inversionId ("inversion"), octaveId ("octave"), mutedId ("muted"), dragContentId ("dragContent");
 
 ValueTree toTree (const ChordEngine::ChordItem& c)
 {
     StringArray iv;
     for (int i : c.intervals)
         iv.add (String (i));
-    return ValueTree (chordId, { { rootId, c.root }, { intervalsId, iv.joinIntoString (",") }, { beatsId, c.beats }, { symbolId, c.symbol } });
+    StringArray muted;
+    for (int k : c.muted)
+        muted.add (String (k));
+    return ValueTree (chordId, { { rootId, c.root }, { intervalsId, iv.joinIntoString (",") }, { beatsId, c.beats }, { symbolId, c.symbol },
+                                 { inversionId, c.inversion }, { octaveId, c.octave }, { mutedId, muted.joinIntoString (",") } });
 }
 
 ChordEngine::ChordItem fromTree (const ValueTree& t)
@@ -21,7 +26,11 @@ ChordEngine::ChordItem fromTree (const ValueTree& t)
     ChordEngine::ChordItem c;
     c.root = jlimit (0, 11, (int) t[rootId]);
     c.symbol = t[symbolId].toString();
-    c.beats = jlimit (1, 16, (int) t[beatsId]);
+    c.beats = ChordEngine::snapBeats ((double) t[beatsId]);
+    c.inversion = jlimit (0, 3, (int) t.getProperty (inversionId, 0));
+    c.octave = jlimit (-2, 2, (int) t.getProperty (octaveId, 0));
+    for (const auto& s : StringArray::fromTokens (t.getProperty (mutedId).toString(), ",", {}))
+        c.muted.push_back (s.getIntValue());
     for (const auto& s : StringArray::fromTokens (t[intervalsId].toString(), ",", {}))
         c.intervals.push_back (s.getIntValue());
     return c;
@@ -47,6 +56,9 @@ SwellChordMotionProcessor::SwellChordMotionProcessor()
     arpStepParam    = apvts.getRawParameterValue ("arpStep");
     arpMirrorParam  = apvts.getRawParameterValue ("arpMirror");
     followHostParam = apvts.getRawParameterValue ("followHost");
+    voicingParam    = apvts.getRawParameterValue ("voicing");
+    humanizeParam   = apvts.getRawParameterValue ("humanize");
+    strumParam      = apvts.getRawParameterValue ("strum");
 
     for (int i = 0; i < 16; ++i)
         synth.addVoice (new SwellVoice (instrumentParam, synth.channelState));
@@ -88,6 +100,12 @@ AudioProcessorValueTreeState::ParameterLayout SwellChordMotionProcessor::createL
     layout.add (std::make_unique<AudioParameterBool> (ParameterID { "followHost", 4 }, swell::tr ("Follow DAW", "Suivre le DAW", "Seguir el DAW"), true));
     layout.add (std::make_unique<AudioParameterInt> (ParameterID { "velocity", 2 }, swell::tr ("Velocity", "Vélocité", "Velocidad"), 1, 127, ChordEngine::defaultVelocity));
     layout.add (std::make_unique<AudioParameterInt> (ParameterID { "chordRange", 3 }, swell::tr ("Chord range shift", "Décalage du registre des accords", "Desplazamiento del registro de acordes"), -12, 12, ChordEngine::referenceRangeShift));
+    layout.add (std::make_unique<AudioParameterChoice> (ParameterID { "voicing", 5 }, swell::tr ("Voicing", "Voicing", "Voicing"),
+                                                        DisplayNames::voiceModeNames(), ChordEngine::closeVoicing));
+    layout.add (std::make_unique<AudioParameterInt> (ParameterID { "humanize", 5 }, swell::tr ("Humanize", "Humanisation", "Humanizar"), 0, 100, 0,
+                    AudioParameterIntAttributes().withStringFromValueFunction ([] (int v, int) { return String (v) + " %"; })));
+    layout.add (std::make_unique<AudioParameterInt> (ParameterID { "strum", 5 }, swell::tr ("Strum", "Strum", "Rasgueo"), 0, 100, 0,
+                    AudioParameterIntAttributes().withStringFromValueFunction ([] (int v, int) { return String (v) + " %"; })));
     layout.add (std::make_unique<AudioParameterInt> (ParameterID { "bassRange", 3 }, swell::tr ("Bass range shift", "Décalage du registre de basse", "Desplazamiento del registro de bajo"), -12, 12, ChordEngine::referenceRangeShift));
     return layout;
 }
@@ -95,7 +113,8 @@ AudioProcessorValueTreeState::ParameterLayout SwellChordMotionProcessor::createL
 ChordEngine::Voicing SwellChordMotionProcessor::getVoicing() const
 {
     return { roundToInt (keyParam->load()), roundToInt (scaleParam->load()),
-             roundToInt (chordRangeParam->load()), roundToInt (bassRangeParam->load()) };
+             roundToInt (chordRangeParam->load()), roundToInt (bassRangeParam->load()),
+             roundToInt (voicingParam->load()), roundToInt (humanizeParam->load()), roundToInt (strumParam->load()) };
 }
 
 ChordEngine::ArpSettings SwellChordMotionProcessor::getArpSettings() const
@@ -182,10 +201,115 @@ void SwellChordMotionProcessor::replaceChord (int index, const ChordEngine::Chor
     target.copyPropertiesFrom (toTree (stored), &undoManager);
 }
 
-void SwellChordMotionProcessor::setChordBeats (int index, int beats)
+void SwellChordMotionProcessor::setChordBeats (int index, double beats)
 {
     undoManager.beginNewTransaction();
-    progressionTree().getChild (index).setProperty (beatsId, jlimit (1, 16, beats), &undoManager);
+    progressionTree().getChild (index).setProperty (beatsId, ChordEngine::snapBeats (beats), &undoManager);
+}
+
+void SwellChordMotionProcessor::toggleNote (int chordIndex, int key)
+{
+    auto chord = progressionTree().getChild (chordIndex);
+    if (! chord.isValid()) return;
+    auto muted = StringArray::fromTokens (chord.getProperty (mutedId).toString(), ",", {});
+    if (muted.contains (String (key))) muted.removeString (String (key));
+    else muted.add (String (key));
+    undoManager.beginNewTransaction();
+    chord.setProperty (mutedId, muted.joinIntoString (","), &undoManager);
+}
+
+void SwellChordMotionProcessor::restoreNotes()
+{
+    undoManager.beginNewTransaction();
+    for (auto chord : progressionTree())
+        if (chord.getProperty (mutedId).toString().isNotEmpty())
+            chord.setProperty (mutedId, String(), &undoManager);
+}
+
+int SwellChordMotionProcessor::countDeletedNotes() const
+{
+    int count = 0;
+    for (const auto& chord : getProgression())
+        count += (int) chord.muted.size();
+    return count;
+}
+
+void SwellChordMotionProcessor::setProgression (const ChordEngine::Progression& prog)
+{
+    undoManager.beginNewTransaction();
+    auto tree = progressionTree();
+    tree.removeAllChildren (&undoManager);
+    for (const auto& chord : prog)
+    {
+        auto stored = chord;
+        stored.root = (chord.root + (int) tree[baseKeyId] - ChordEngine::keyPitch (getChoice ("key")) + 12) % 12;
+        tree.appendChild (toTree (stored), &undoManager);
+    }
+}
+
+void SwellChordMotionProcessor::loadFactory (const Progressions::Factory& f)
+{
+    if (auto* scale = apvts.getParameter ("scale"))
+    {
+        scale->beginChangeGesture();
+        scale->setValueNotifyingHost (scale->convertTo0to1 (f.minor ? 1.0f : 0.0f));   // scaleNames: 0 = Major, 1 = Minor
+        scale->endChangeGesture();
+    }
+    setProgression (Progressions::build (f, ChordEngine::keyPitch (getChoice ("key"))));
+}
+
+namespace
+{
+// What a user preset keeps, besides the progression (not the volume, tempo, PLAY or FOLLOW DAW)
+const char* const presetParams[] { "key", "scale", "style", "arp", "arpStep", "arpMirror", "voicing", "humanize", "strum",
+                                   "instr", "effect", "velocity", "chordRange", "bassRange" };
+const Identifier presetTag ("SWELLCHORDS");
+}
+
+File SwellChordMotionProcessor::getPresetFolder()
+{
+    auto folder = getExportFolder().getChildFile ("Presets");
+    folder.createDirectory();
+    return folder;
+}
+
+File SwellChordMotionProcessor::saveUserPreset (const String& name, const File& folder) const
+{
+    ValueTree preset (presetTag, { { "version", 1 } });
+    for (const auto* id : presetParams)
+        preset.appendChild (ValueTree ("PARAM", { { "id", id }, { "value", getChoice (id) } }), nullptr);
+    preset.appendChild (apvts.state.getChildWithName (progressionId).createCopy(), nullptr);
+
+    const auto file = folder.getChildFile (File::createLegalFileName (name.trim()) + presetExtension);
+    if (auto xml = preset.createXml(); xml != nullptr && xml->writeTo (file))
+        return file;
+    return {};
+}
+
+bool SwellChordMotionProcessor::loadUserPreset (const File& file)
+{
+    const auto preset = ValueTree::fromXml (file.loadFileAsString());
+    const auto prog = preset.getChildWithName (progressionId);
+    if (! preset.hasType (presetTag) || ! prog.isValid())
+        return false;
+
+    for (const auto* id : presetParams)
+        if (auto saved = preset.getChildWithProperty ("id", id); saved.isValid())
+            if (auto* param = apvts.getParameter (id))
+            {
+                param->beginChangeGesture();
+                param->setValueNotifyingHost (param->convertTo0to1 ((float) (int) saved["value"]));
+                param->endChangeGesture();
+            }
+
+    undoManager.beginNewTransaction();
+    auto tree = progressionTree();
+    tree.removeAllChildren (&undoManager);
+    tree.setProperty (baseKeyId, prog.getProperty (baseKeyId, 0), &undoManager);
+    for (const auto& chord : prog)
+        if (chord.hasType (chordId))
+            tree.appendChild (chord.createCopy(), &undoManager);
+    return true;
 }
 
 void SwellChordMotionProcessor::clearProgression()
@@ -212,8 +336,8 @@ void SwellChordMotionProcessor::stopPreview()
 
 void SwellChordMotionProcessor::valueTreePropertyChanged (ValueTree& tree, const Identifier&)
 {
-    // Parameter values also live in this tree; only chord edits matter here
-    if (tree.hasType (chordId))
+    // Parameter values also live in this tree; only chord edits (and the tonic they hang on) matter here
+    if (tree.hasType (chordId) || tree.hasType (progressionId))
         publishProgression();
 }
 
@@ -334,7 +458,8 @@ void SwellChordMotionProcessor::processBlock (AudioBuffer<float>& buffer, MidiBu
         if (! licence->isUnlocked())
         {
             midi.addEvents (generated, 0, numSamples, 0);
-            wasPlaying = internalRunning = false;
+            wasPlaying = internalRunning = hostWasPlaying = false;
+            hostPlayingNow = false;
             currentChord = -1;
             return;
         }
@@ -399,13 +524,24 @@ void SwellChordMotionProcessor::processBlock (AudioBuffer<float>& buffer, MidiBu
                 {
                     if (auto ppq = pos->getPpqPosition())
                     {
-                        startPpq = *ppq;
+                        // Each new play starts where the DAW is. A jump back while it keeps playing is a loop
+                        // (FL Studio plays an empty pattern as 1 bar): carry on through the progression,
+                        // still on the DAW's beat (the offset is a whole number of sixteenths).
+                        if (! hostWasPlaying)
+                            hostOffset = 0.0;
+                        else if (*ppq < lastHostEndPpq - 0.05)
+                            hostOffset += std::round ((lastHostEndPpq - *ppq) * 4.0) / 4.0;
+                        lastHostEndPpq = *ppq + numSamples * bpm / 60.0 / sr;
+                        startPpq = *ppq + hostOffset;
                         playing = hostPlaying = true;
                     }
                 }
             }
         }
     }
+
+    hostWasPlaying = hostPlaying;
+    hostPlayingNow = hostPlaying;
 
     // The play button runs an internal clock whenever the host transport is stopped
     const bool internalPlay = playParam->load() > 0.5f;
@@ -512,64 +648,106 @@ File SwellChordMotionProcessor::getExportFolder()
     return folder;
 }
 
-String SwellChordMotionProcessor::getExportFileName() const
+String SwellChordMotionProcessor::getExportFileName (const ChordEngine::Progression* only, MidiContent content) const
 {
     StringArray names;
-    for (const auto& c : getProgression())
+    for (const auto& c : only != nullptr ? *only : getProgression())
         names.add (chordName (c).replace ("#", "s"));
 
     auto name = names.joinIntoString ("-").substring (0, 60);
     const double bpm = hostSynced.load() ? currentBpm.load() : bpmParam->load();
-    return "SwellChordMotion_" + (name.isEmpty() ? String ("empty") : name) + "_" + String (roundToInt (bpm)) + "bpm.mid";
+    const char* part = content == MidiContent::chordsOnly ? "_chords" : content == MidiContent::bassOnly ? "_bass" : "";
+    return "SwellChordMotion_" + (name.isEmpty() ? String ("empty") : name) + part + "_" + String (roundToInt (bpm)) + "bpm.mid";
 }
 
-bool SwellChordMotionProcessor::writeMidiTo (OutputStream& dest) const
+SwellChordMotionProcessor::MidiContent SwellChordMotionProcessor::getDragContent() const
+{
+    return (MidiContent) jlimit (0, 3, (int) apvts.state.getProperty (dragContentId, 0));
+}
+
+void SwellChordMotionProcessor::setDragContent (MidiContent content)
+{
+    apvts.state.setProperty (dragContentId, (int) content, nullptr);
+}
+
+bool SwellChordMotionProcessor::writeMidiTo (OutputStream& dest, MidiContent content, const ChordEngine::Progression* only) const
 {
     const int style = getChoice ("style");
-    const int strength = getChoice ("velocity");
     const auto voicing = getVoicing();
-    const auto prog = progressionInKey (ChordEngine::keyPitch (voicing.key));
+    const auto prog = only != nullptr ? *only : progressionInKey (ChordEngine::keyPitch (voicing.key));
     if (prog.empty()) return false;
-    std::vector<ChordEngine::NoteEvent> evs;
+    const auto evs = renderLoop (&prog);
     const double length = ChordEngine::loopLength (prog, style);
-    ChordEngine::StyleRenderer renderer;
-    renderer.collect (0.0, length, prog, voicing, style, getArpSettings(), evs);
 
     constexpr int ticksPerBeat = ChordEngine::midiTicksPerQuarter;
     const auto& ts = ChordEngine::styleDef (style).time;
-    MidiMessageSequence seq;
-    seq.addEvent (MidiMessage::tempoMetaEvent (roundToInt (60000000.0 / (hostSynced.load() ? currentBpm.load() : bpmParam->load()))), 0.0);
-    seq.addEvent (MidiMessage::timeSignatureMetaEvent (ts.numerator, ts.denominator), 0.0);
+    const double bpm = hostSynced.load() ? currentBpm.load() : bpmParam->load();
+
+    // Like OneMotion's export, chords on channel 1 and bass on channel 2, in one track by default
+    const bool twoTracks = content == MidiContent::twoTracks;
+    std::array<MidiMessageSequence, 2> tracks;
+    for (int t = 0; t < (twoTracks ? 2 : 1); ++t)
+    {
+        tracks[(size_t) t].addEvent (MidiMessage::tempoMetaEvent (roundToInt (60000000.0 / bpm)), 0.0);
+        tracks[(size_t) t].addEvent (MidiMessage::timeSignatureMetaEvent (ts.numerator, ts.denominator), 0.0);
+        if (twoTracks)
+            tracks[(size_t) t].addEvent (MidiMessage::textMetaEvent (3, t == 0 ? "Chords" : "Bass"), 0.0);
+    }
 
     using Kind = ChordEngine::NoteEvent::Kind;
     for (const auto& e : evs)
     {
+        if ((content == MidiContent::chordsOnly && e.channel != 1) || (content == MidiContent::bassOnly && e.channel != 2))
+            continue;
+        auto& seq = tracks[twoTracks && e.channel == 2 ? 1 : 0];
         const double t = e.ppq * ticksPerBeat;
         if (e.kind == Kind::expression)     seq.addEvent (MidiMessage::controllerEvent (e.channel, 11, e.value), t);
         else if (e.kind == Kind::pitchBend) seq.addEvent (MidiMessage::pitchWheel (e.channel, e.value), t);
-        else if (e.on)                      seq.addEvent (MidiMessage::noteOn (e.channel, e.note, (uint8) ChordEngine::scaledVelocity (e.value, strength)), t);
+        else if (e.on)                      seq.addEvent (MidiMessage::noteOn (e.channel, e.note, (uint8) e.value), t);
         else                                seq.addEvent (MidiMessage::noteOff (e.channel, e.note), t);
     }
 
-    seq.addEvent (MidiMessage::endOfTrack(), length * ticksPerBeat);
-    seq.updateMatchedPairs();
-
     MidiFile midiFile;
     midiFile.setTicksPerQuarterNote (ticksPerBeat);
-    midiFile.addTrack (seq);
+    for (int t = 0; t < (twoTracks ? 2 : 1); ++t)
+    {
+        auto& seq = tracks[(size_t) t];
+        seq.addEvent (MidiMessage::endOfTrack(), length * ticksPerBeat);
+        seq.updateMatchedPairs();
+        midiFile.addTrack (seq);
+    }
+    return midiFile.writeTo (dest, twoTracks ? 1 : 0);
+}
 
-    return midiFile.writeTo (dest, 0);
+std::vector<ChordEngine::NoteEvent> SwellChordMotionProcessor::renderLoop (const ChordEngine::Progression* only, bool keepMuted) const
+{
+    const int style = getChoice ("style");
+    const int strength = getChoice ("velocity");
+    const auto voicing = getVoicing();
+    const auto prog = only != nullptr ? *only : progressionInKey (ChordEngine::keyPitch (voicing.key));
+    if (prog.empty()) return {};
+    // Same render as the live loop (StyleRenderer), from 0 to the end of one loop
+    auto loop = ChordEngine::renderProgression (prog, voicing, style, getArpSettings(), 1, keepMuted);
+    for (auto& e : loop)
+        if (e.kind == ChordEngine::NoteEvent::noteEvent && e.on)
+            e.value = ChordEngine::scaledVelocity (e.value, strength);
+    return loop;
 }
 
 File SwellChordMotionProcessor::exportMidiFile (const File& folder) const
 {
+    return exportMidi (getDragContent(), nullptr, folder);
+}
+
+File SwellChordMotionProcessor::exportMidi (MidiContent content, const ChordEngine::Progression* only, const File& folder) const
+{
     // Each drag gets an immutable file. Hosts can continue reading a previous drop.
-    const auto name = File::createLegalFileName (getExportFileName()).upToLastOccurrenceOf (".mid", false, true);
+    const auto name = File::createLegalFileName (getExportFileName (only, content)).upToLastOccurrenceOf (".mid", false, true);
     const auto file = folder.getChildFile (name + "_" + Uuid().toString().substring (0, 12) + ".mid");
     TemporaryFile temp (file);
     {
         FileOutputStream stream (temp.getFile());
-        if (! stream.openedOk() || ! writeMidiTo (stream)) return {};
+        if (! stream.openedOk() || ! writeMidiTo (stream, content, only)) return {};
         stream.flush();
         if (stream.getStatus().failed()) return {};
     }
@@ -590,10 +768,14 @@ void SwellChordMotionProcessor::setStateInformation (const void* data, int sizeI
         {
             auto state = ValueTree::fromXml (*xml);
             // Older projects miss later parameters. Always use their defaults when opening one, even
-            // if the project loaded before had other values: ranges (1.4.0 projects) and Follow DAW (before 1.5.1).
+            // if the project loaded before had other values: ranges (1.4.0 projects),
+            // Follow DAW (before 1.5.1), voicing, humanize and strum (before 1.6.0).
             for (const auto& [id, value] : { std::pair<const char*, int> { "chordRange", ChordEngine::referenceRangeShift },
                                              std::pair<const char*, int> { "bassRange", ChordEngine::referenceRangeShift },
-                                             std::pair<const char*, int> { "followHost", 1 } })
+                                             std::pair<const char*, int> { "followHost", 1 },
+                                             std::pair<const char*, int> { "voicing", ChordEngine::closeVoicing },
+                                             std::pair<const char*, int> { "humanize", 0 },
+                                             std::pair<const char*, int> { "strum", 0 } })
                 if (! state.getChildWithProperty ("id", id).isValid())
                     state.appendChild (ValueTree ("PARAM", {{ "id", id }, { "value", value }}), nullptr);
             apvts.replaceState (state);
