@@ -234,7 +234,7 @@ private:
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> arpMirrorAttachment;
 
     // Plays along with the DAW transport, or only with PLAY (plug-in only, hidden in the Standalone)
-    juce::TextButton followHostButton { swell::tr ("FOLLOW DAW", "SUIVRE DAW", "SEGUIR DAW") };
+    SwitchButton followHostButton { swell::tr ("DAW SYNC", "SYNCHRO DAW", "SINCRO DAW") };
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> followHostAttachment;
 
     // Takes the key found by Swell Key (see SwellLink.h)
