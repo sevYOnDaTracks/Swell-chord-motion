@@ -21,7 +21,7 @@ Le fonctionnement s'inspire du [Chord Player de OneMotion](https://www.onemotion
 
 | | |
 |---|---|
-| **Palette d'accords** | Tous les accords de la gamme choisie, sur 4 lignes : sus2, accords de base, sus4 et 7e. Un clic pour écouter, un glisser-déposer pour ajouter à la progression. Chaque accord a sa couleur selon son degré, la même dans la palette et la progression |
+| **Palette d'accords** | Tous les accords de la gamme choisie, sur 4 lignes : sus2, accords de base, sus4 et 7e. Un clic pour écouter, un glisser-déposer pour ajouter à la progression. Chaque accord affiche son degré |
 | **17 écritures de tonalité × 49 modes** | Les 8 gammes de base et leurs modes, avec des choix distincts pour C#/Db, D#/Eb, F#/Gb, G#/Ab et A#/Bb |
 | **Progression** | Glisser-déposer, réorganisation des blocs, Undo / Redo. Durée par demi-temps (0,5 à 16 temps) : tirer le bord droit d'un accord, **DURÉE − / +** ou le menu **MODIFIER**. **OCTAVE** (−2 à +2) et **RENV.** (0 à 3) règlent l'accord choisi |
 | **57 styles OneMotion** | Les mêmes styles que le Chord Player de OneMotion (Once, Basic 1-4, Pop 1-4, Dance, Rock 1-4, Swing, Waltz, Jazz Waltz, Reggae, Salsa, Bossa Nova, Samba, Merengue, Cumbia, Reggaeton, Tango, Flamenco 1-3, Ragtime, Country, Polyrhythm, Straddle run, Strumming, Boogie, Funk 1-5, Melodic 1-8, Mod 1-4), joués avec les mêmes règles : swing, sustain, anticipations, 3/4 et 6/8. Vérifiés note par note contre le site |
