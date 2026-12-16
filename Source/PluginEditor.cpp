@@ -1094,6 +1094,11 @@ SwellChordMotionEditor::SwellChordMotionEditor (SwellChordMotionProcessor& p)
     refreshPalette();
     updateEditButtons();
     startTimerHz (30);
+    shownLanguage = swell::language();
+
+    // First opening of the plug-in: a short guided tour (Settings > Show tutorial again)
+    if (! SwellSettings::tutorialSeen())
+        startTutorial();
 }
 
 void SwellChordMotionEditor::applyThemeColours()
@@ -1129,7 +1134,7 @@ void SwellChordMotionEditor::stepSelected (int what, int direction)
     proc.replaceChord (index, chord);
 }
 
-void SwellChordMotionEditor::showSettings()
+PopupMenu SwellChordMotionEditor::createSettingsMenu()
 {
     PopupMenu menu;
     menu.addSectionHeader (swell::tr ("THEME COLOUR", "COULEUR DU THÈME", "COLOR DEL TEMA"));
@@ -1141,14 +1146,39 @@ void SwellChordMotionEditor::showSettings()
     for (int percent : { 80, 100, 125, 150 })
         menu.addItem (100 + percent, String (percent) + " %", true, std::abs (getWidth() - baseWidth * percent / 100) <= 2);
     menu.addSeparator();
-    menu.addItem (500, swell::tr ("Third-party licences (Basic Pitch)...", "Licences tierces (Basic Pitch)...", "Licencias de terceros (Basic Pitch)..."));
 
-    menu.showMenuAsync (PopupMenu::Options().withTargetComponent (&settingsButton),
-                        [safe = Component::SafePointer<SwellChordMotionEditor> (this)] (int result)
+    // Language: the plug-in's own choice wins over the Swell Audio app's
+    PopupMenu languages;
+    const int chosen = swell::languageOverride().load();
+    const auto app = swell::appLanguage();
+    const char* appName[] { "English", "Français", "Español" };
+    languages.addItem (600, swell::tr ("Same as the Swell Audio app", "Comme l'app Swell Audio", "Igual que la app Swell Audio")
+                                + " (" + String::fromUTF8 (appName[(int) app]) + ")", true, chosen < 0);
+    languages.addSeparator();
+    for (int i = 0; i < 3; ++i)
+        languages.addItem (601 + i, String::fromUTF8 (appName[i]), true, chosen == i);
+    menu.addSubMenu (swell::tr ("Language", "Langue", "Idioma") + " : " + String::fromUTF8 (appName[(int) swell::language()]), languages);
+    menu.addItem (510, swell::tr ("Show tutorial again", "Revoir le tutoriel", "Ver el tutorial de nuevo"));
+    menu.addSeparator();
+    menu.addItem (500, swell::tr ("Third-party licences (Basic Pitch)...", "Licences tierces (Basic Pitch)...", "Licencias de terceros (Basic Pitch)..."));
+    return menu;
+}
+
+void SwellChordMotionEditor::showSettings()
+{
+    createSettingsMenu().showMenuAsync (PopupMenu::Options().withTargetComponent (&settingsButton),
+                                        [safe = Component::SafePointer<SwellChordMotionEditor> (this)] (int result)
     {
         if (safe == nullptr || result == 0) return;
         if (result == 500)
             safe->showLicences();
+        else if (result == 510)
+            safe->startTutorial();
+        else if (result >= 600 && result <= 603)
+        {
+            SwellSettings::saveLanguage (result - 601);   // 600 -> -1: the app's language again
+            safe->applyLanguage();                        // the other open windows follow (timerCallback)
+        }
         else if (result > 100)
         {
             const int width = baseWidth * (result - 100) / 100;
@@ -1162,9 +1192,115 @@ void SwellChordMotionEditor::showSettings()
     });
 }
 
+//==============================================================================
+// Every text of the window was set from swell::tr() in the language of that time: each one is looked up
+// and set again in the new language. Texts drawn in paint() follow by themselves.
+void SwellChordMotionEditor::applyLanguage()
+{
+    const auto from = shownLanguage;
+    shownLanguage = swell::language();
+    if (from == shownLanguage) return;
+    const swell::Retranslator translate (from);
+    std::function<void (Component&)> walk = [&] (Component& c)
+    {
+        if (auto* tip = dynamic_cast<SettableTooltipClient*> (&c))
+            tip->setTooltip (translate (tip->getTooltip()));
+        if (auto* label = dynamic_cast<Label*> (&c))
+            label->setText (translate (label->getText()), dontSendNotification);
+        else if (auto* button = dynamic_cast<Button*> (&c))
+            button->setButtonText (translate (button->getButtonText()));
+        if (auto* box = dynamic_cast<ComboBox*> (&c))
+            for (int i = 0; i < box->getNumItems(); ++i)
+                box->changeItemText (box->getItemId (i), translate (box->getItemText (i)));
+        if (auto* stepper = dynamic_cast<ValueStepper*> (&c))
+            stepper->setCaption (translate (stepper->getCaption()));
+        for (auto* child : c.getChildren())
+            walk (*child);
+    };
+    walk (*this);
+    refreshPalette();
+    updateEditButtons();
+    lane.refresh();
+    if (resultVisible) resultRoll.refresh();
+    layoutContent();
+    capturePanel.resized();   // its captions take the width of the new words
+    content.repaint();
+}
+
+//==============================================================================
+void SwellChordMotionEditor::startTutorial (int step)
+{
+    using Step = TutorialOverlay::Step;
+    auto around = [] (std::initializer_list<Component*> parts)
+    {
+        Rectangle<int> r;
+        for (auto* p : parts) r = r.isEmpty() ? p->getBounds() : r.getUnion (p->getBounds());
+        return r;
+    };
+    auto paletteBounds = [this]
+    {
+        Rectangle<int> r;
+        for (auto& cell : cells) r = r.isEmpty() ? cell->getBounds() : r.getUnion (cell->getBounds());
+        return r;
+    };
+    std::vector<Step> steps {
+        { swell::tr ("The chord palette", "La palette d'accords", "La paleta de acordes"),
+          swell::tr ("Click a chord to hear it. Drag it into the progression below, or double-click it to add it at the end.",
+                     "Clique sur un accord pour l'écouter. Glisse-le dans la progression en bas, ou double-clique pour l'ajouter à la fin.",
+                     "Haz clic en un acorde para escucharlo. Arrástralo a la progresión de abajo, o haz doble clic para añadirlo al final."),
+          paletteBounds, [this] { showView (0); } },
+        { swell::tr ("Your progression", "Ta progression", "Tu progresión"),
+          swell::tr ("Click a chord to select it: LENGTH, OCTAVE and INV. change its length, its height and its inversion, EDIT its type. "
+                     "Drag a block to move it, drag its right edge to make it longer.",
+                     "Clique sur un accord pour le choisir : DURÉE, OCTAVE et RENV. changent sa durée, sa hauteur et son renversement, MODIFIER son type. "
+                     "Glisse un bloc pour le déplacer, tire son bord droit pour l'allonger.",
+                     "Haz clic en un acorde para elegirlo: DURACIÓN, OCTAVE e INV. cambian su duración, su altura y su inversión, EDITAR su tipo. "
+                     "Arrastra un bloque para moverlo, tira de su borde derecho para alargarlo."),
+          [this, around] { return around ({ &lane, &durationStepper, &clearButton }); }, [this] { showView (0); } },
+        { swell::tr ("Result", "Résultat", "Resultado"),
+          swell::tr ("Every note played by the progression. Click a note to delete it: it stays dotted, click it again to bring it back.",
+                     "Toutes les notes jouées par la progression. Clique sur une note pour la supprimer : elle reste en pointillés, un autre clic la remet.",
+                     "Todas las notas que toca la progresión. Haz clic en una nota para borrarla: queda punteada, otro clic la recupera."),
+          [this] { return resultRoll.getBounds(); }, [this] { showView (1); } },
+        { "Capture",
+          swell::tr ("Turns a sample or a recorded track into MIDI notes (AI). Drop an audio file here, choose the bars, listen, then drag the MIDI.",
+                     "Transforme un sample ou une piste enregistrée en notes MIDI (IA). Dépose un fichier audio ici, choisis les mesures, écoute, puis glisse le MIDI.",
+                     "Convierte un sample o una pista grabada en notas MIDI (IA). Suelta aquí un archivo de audio, elige los compases, escucha y arrastra el MIDI."),
+          // The tab, the buttons and the waveform: the bubble goes under them
+          [this] { return captureTab.getBounds().getUnion (capturePanel.getBounds().withHeight (capturePanel.getWaveBottom() - 2)); }, [this] { showView (2); } },
+        { swell::tr ("DRAG MIDI", "GLISSER MIDI", "ARRASTRAR MIDI"),
+          swell::tr ("Drag this button into your DAW to drop the progression as a MIDI file. The arrow on its left chooses what goes in: chords and bass, two tracks, chords or bass only.",
+                     "Glisse ce bouton dans ton DAW pour y déposer la progression en MIDI. La flèche à sa gauche choisit le contenu : accords et basse, deux pistes, accords ou basse seuls.",
+                     "Arrastra este botón a tu DAW para soltar la progresión en MIDI. La flecha a su izquierda elige el contenido: acordes y bajo, dos pistas, solo acordes o solo bajo."),
+          [this, around] { return around ({ &dragContentButton, &midiButton }); }, [this] { showView (0); } },
+        { swell::tr ("Settings", "Paramètres", "Ajustes"),
+          swell::tr ("Theme colour, window size, language... and this tutorial, if you want to see it again.",
+                     "Couleur du thème, taille de la fenêtre, langue... et ce tutoriel, si tu veux le revoir.",
+                     "Color del tema, tamaño de la ventana, idioma... y este tutorial, si quieres volver a verlo."),
+          [this] { return settingsButton.getBounds(); }, [this] { showView (0); } },
+    };
+    if (tutorial == nullptr) viewBeforeTutorial = view;
+    tutorial = std::make_unique<TutorialOverlay> (std::move (steps));
+    tutorial->onClose = [this] (bool) { MessageManager::callAsync ([safe = Component::SafePointer<SwellChordMotionEditor> (this)]
+                                                                   { if (safe != nullptr) safe->closeTutorial (true); }); };
+    content.addAndMakeVisible (*tutorial);
+    tutorial->setBounds (0, 0, baseWidth, baseHeight);
+    tutorial->show (step);
+    tutorial->grabKeyboardFocus();
+}
+
+void SwellChordMotionEditor::closeTutorial (bool remember)
+{
+    if (tutorial == nullptr) return;
+    tutorial.reset();
+    showView (viewBeforeTutorial);
+    if (remember) SwellSettings::setTutorialSeen();
+}
+
 SwellChordMotionEditor::~SwellChordMotionEditor()
 {
     stopTimer();
+    tutorial.reset();
     setLookAndFeel (nullptr);
 }
 
@@ -1408,6 +1544,8 @@ void SwellChordMotionEditor::timerCallback()
     if (resultVisible) resultRoll.refresh();
     if (SwellColours::themeVersion.load() != lastThemeVersion)
         applyThemeColours();   // the theme was changed in another window
+    if (swell::language() != shownLanguage)
+        applyLanguage();       // the language was changed in another window
     lane.setPlaying (proc.currentChord.load());
     undoButton.setEnabled (proc.undoManager.canUndo());
     redoButton.setEnabled (proc.undoManager.canRedo());

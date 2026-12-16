@@ -5,6 +5,7 @@
 #include "SwellLookAndFeel.h"
 #include "SwellLang.h"
 #include "CapturePanel.h"
+#include "TutorialOverlay.h"
 
 // Plays a chord in the current style while the mouse is held
 class ChordPreview
@@ -98,6 +99,8 @@ class ValueStepper : public juce::Component, public juce::SettableTooltipClient
 {
 public:
     explicit ValueStepper (const juce::String& captionText) : caption (captionText) {}
+    const juce::String& getCaption() const { return caption; }
+    void setCaption (const juce::String& t) { caption = t; repaint(); }
     void setValueText (const juce::String& t) { if (t != value) { value = t; repaint(); } }
     std::function<void (int direction)> onStep;
 
@@ -193,6 +196,17 @@ public:
     void fileDragExit (const juce::StringArray&) override;
     void filesDropped (const juce::StringArray&, int, int) override;
 
+    // Guided tour: shown at the first opening, and again from Settings
+    void startTutorial (int step = 0);
+    void closeTutorial (bool remember);
+    bool isTutorialShowing() const { return tutorial != nullptr; }
+
+    // Settings: theme colour, window size, language, tutorial, licences
+    juce::PopupMenu createSettingsMenu();
+
+    // The texts of the window in the current language (after a change in this window or another one)
+    void applyLanguage();
+
 private:
     struct ScaledContent : public juce::Component
     {
@@ -207,9 +221,12 @@ private:
     void showPresets();
     void askPresetName();
     void showDragContent();
-    void showSettings();       // theme colour and window size
+    void showSettings();       // theme colour, window size, language, tutorial
     void applyThemeColours();
     int lastThemeVersion = -1;
+    swell::Lang shownLanguage = swell::language();
+    std::unique_ptr<TutorialOverlay> tutorial;
+    int viewBeforeTutorial = 0;
     void stepSelected (int what, int direction);   // 0 = duration, 1 = octave, 2 = inversion
 
     void timerCallback() override;
@@ -228,8 +245,9 @@ private:
     IconButton playButton { swell::tr ("Play / stop", "Lecture / arrêt", "Reproducir / parar"), SwellIcons::play, SwellIcons::stop },
                undoButton { swell::tr ("Undo (Cmd+Z)", "Annuler (Cmd+Z)", "Deshacer (Cmd+Z)"), SwellIcons::undo },
                redoButton { swell::tr ("Redo (Cmd+Shift+Z)", "Rétablir (Cmd+Maj+Z)", "Rehacer (Cmd+Mayús+Z)"), SwellIcons::redo },
-               settingsButton { swell::tr ("Settings: theme colour, window size", "Paramètres : couleur du thème, taille de la fenêtre",
-                                           "Ajustes: color del tema, tamaño de la ventana"), SwellIcons::gear };
+               settingsButton { swell::tr ("Settings: theme colour, window size, language, tutorial",
+                                           "Paramètres : couleur du thème, taille de la fenêtre, langue, tutoriel",
+                                           "Ajustes: color del tema, tamaño de la ventana, idioma, tutorial"), SwellIcons::gear };
     juce::Slider volSlider, bpmSlider, velocitySlider;
     juce::ComboBox instrBox, styleBox, keyBox, scaleBox, effectBox;
     juce::Label volLabel, instrLabel, styleLabel, scaleLabel, effectLabel, bpmLabel, velocityLabel;

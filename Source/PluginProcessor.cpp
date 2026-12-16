@@ -1,6 +1,7 @@
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
 #include "DisplayNames.h"
+#include "SwellLookAndFeel.h"
 
 using namespace juce;
 
@@ -86,6 +87,7 @@ SwellChordMotionProcessor::~SwellChordMotionProcessor()
 
 AudioProcessorValueTreeState::ParameterLayout SwellChordMotionProcessor::createLayout()
 {
+    SwellSettings::loadTheme();   // the language chosen in the plug-in names the parameters too
     AudioProcessorValueTreeState::ParameterLayout layout;
     auto choice = [&layout] (const String& id, const String& name, const StringArray& items, int def)
     {

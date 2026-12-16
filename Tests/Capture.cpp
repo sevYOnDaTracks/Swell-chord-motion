@@ -2,6 +2,7 @@
 // selection and the quantization, the clean-up, key and chords, the MIDI file dropped in the DAW, the file
 // name tempo, and the whole path through the processor (WAV file -> notes -> MIDI, deletion, saved project).
 #include "PluginProcessor.h"
+#include "PluginEditor.h"
 #include "Capture/OnnxLite.h"
 #include "BinaryData.h"
 #include <iostream>
@@ -425,7 +426,7 @@ void checkRecording()
 }
 // SwellCapture --snapshot out.png: the editor on the CAPTURE tab with a transcribed riff, drawn off screen
 // (used for the README picture, not part of ctest)
-int snapshot (const File& png)
+int snapshot (const File& png, int lang)
 {
     const auto folder = File::getSpecialLocation (File::tempDirectory).getChildFile ("SwellCaptureSnapshot");
     folder.createDirectory();
@@ -453,10 +454,13 @@ int snapshot (const File& png)
     SwellChordMotionProcessor proc;
     proc.prepareToPlay (48000.0, 512);
     proc.capture.setBars (4);
-    proc.capture.loadFile (wav);
-    waitReady (proc.capture);
-    std::unique_ptr<AudioProcessorEditor> editor (proc.createEditor());
-    // Clicks a tab of the editor ("Chords", "Result", "Capture") and draws the window into a PNG
+    swell::setLanguageOverride (lang);   // in memory only: the user's settings are not touched
+    SwellColours::applyTheme (0);         // the README pictures are in Swell orange
+    std::unique_ptr<AudioProcessorEditor> base (proc.createEditor());
+    auto* editor = dynamic_cast<SwellChordMotionEditor*> (base.get());
+    editor->closeTutorial (false);
+
+    // Clicks a tab of the editor and draws the window (or a part of it) into a PNG
     std::function<void (Component&, const String&)> clickTab = [&] (Component& parent, const String& name)
     {
         for (auto* child : parent.getChildren())
@@ -466,18 +470,44 @@ int snapshot (const File& png)
             clickTab (*child, name);
         }
     };
-    auto shoot = [&] (const String& tab, const File& file)
+    auto write = [] (const Image& image, const File& file)
     {
-        clickTab (*editor, tab);
-        proc.capture.update();
-        const auto image = editor->createComponentSnapshot (editor->getLocalBounds(), true, 2.0f);
         file.deleteFile();
         FileOutputStream out (file);
         return PNGImageFormat().writeImageToStream (image, out);
     };
-    const auto palette = png.getSiblingFile (png.getFileNameWithoutExtension() + "-palette.png");
-    const bool ok = shoot ("Capture", png) && shoot ("Chords", palette);
-    editor.reset();
+    auto shoot = [&] (const String& tab, const String& suffix, Rectangle<int> area = {}, float scale = 2.0f)
+    {
+        if (tab.isNotEmpty()) clickTab (*base, tab);
+        proc.capture.update();
+        return write (base->createComponentSnapshot (area.isEmpty() ? base->getLocalBounds() : area, true, scale),
+                      png.getSiblingFile (png.getFileNameWithoutExtension() + suffix + ".png"));
+    };
+    const auto tabCapture = String ("Capture"), tabChords = swell::tr ("Chords", "Accords", "Acordes");
+    bool ok = shoot (tabCapture, "-drop");                                  // empty: the drop zone
+    ok = ok && shoot ({}, "-sliders", { 0, 56, 1000, 84 }, 3.0f);           // VOL, VEL up close
+    proc.capture.loadFile (wav);
+    waitReady (proc.capture);
+    ok = ok && shoot (tabCapture, "") && shoot (tabChords, "-palette");
+    for (int step = 0; step < 6; ++step)
+    {
+        editor->startTutorial (step);
+        ok = ok && shoot ({}, "-tutorial-" + String (step + 1));
+    }
+    editor->closeTutorial (false);
+
+    // The Settings menu, in its own window
+    base->addToDesktop (0);
+    base->setVisible (true);
+    auto menu = editor->createSettingsMenu();
+    menu.setLookAndFeel (&base->getLookAndFeel());   // as when opened from the gear button
+    menu.showMenuAsync (PopupMenu::Options().withTargetScreenArea ({ 100, 100, 10, 10 }));
+    for (int i = 0; i < Desktop::getInstance().getNumComponents(); ++i)
+        if (auto* window = Desktop::getInstance().getComponent (i); window != nullptr && window != base.get())
+            ok = ok && write (window->createComponentSnapshot (window->getLocalBounds(), true, 2.0f),
+                              png.getSiblingFile (png.getFileNameWithoutExtension() + "-menu.png"));
+    PopupMenu::dismissAllActiveMenus();
+    base.reset();
     folder.deleteRecursively();
     std::cout << (ok ? "Snapshot: " : "Snapshot failed: ") << png.getFullPathName() << std::endl;
     return ok ? 0 : 1;
@@ -488,8 +518,8 @@ int main (int argc, char** argv)
 {
     ScopedJuceInitialiser_GUI gui;
     swell::Licence::unlockForTesting();   // offline, no licence file
-    if (argc == 3 && String (argv[1]) == "--snapshot")
-        return snapshot (File::getCurrentWorkingDirectory().getChildFile (argv[2]));
+    if (argc >= 3 && String (argv[1]) == "--snapshot")   // --snapshot out.png [en|fr|es]
+        return snapshot (File::getCurrentWorkingDirectory().getChildFile (argv[2]), swell::languageFromCode (argc > 3 ? argv[3] : "en"));
     const auto folder = File::getSpecialLocation (File::tempDirectory).getChildFile ("SwellCaptureTest_" + String (Random().nextInt (1 << 30)));
     folder.createDirectory();
     CaptureEngine::setCaptureFolderForTesting (folder.getChildFile ("Captures"));

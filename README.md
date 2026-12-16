@@ -33,6 +33,8 @@ Le fonctionnement s'inspire du [Chord Player de OneMotion](https://www.onemotion
 | **Supprimer des notes** | Dans **Résultat**, un clic sur une note la supprime (lecture et MIDI) ; elle reste en pointillés, un autre clic la remet. Cmd+Z marche aussi, **REMETTRE** les ramène toutes. La suppression suit l'accord quand on le déplace ou qu'on change de tonalité |
 | **Raccourcis** | Dans la progression : Cmd+Z / Cmd+Maj+Z, Suppr, Cmd+D pour dupliquer, flèches gauche et droite |
 | **Fenêtre et thème** | Redimensionnable de 700 à 1600 pixels de large, la taille est gardée avec le projet. Le bouton ⚙ choisit la couleur du thème (Orange Swell, Cyan océan, Ultra violet, Rose néon, Émeraude, Or), gardée pour tous les projets, et la taille (80 à 150 %) |
+| **Langue** | Anglais, français ou espagnol : ⚙ → **Langue**. Le choix fait dans le plugin s'applique tout de suite, à toutes ses fenêtres, et prend le pas sur celui de l'app Swell Audio ; *Comme l'app Swell Audio* revient au réglage de l'app (anglais par défaut). Les noms des paramètres vus par le DAW changent au prochain chargement du plugin |
+| **Tutoriel** | Au premier lancement, une visite guidée en 6 étapes montre la palette, la progression, Résultat, Capture, GLISSER MIDI et les paramètres (**Suivant** / **Passer**, ou Entrée / Échap). ⚙ → **Revoir le tutoriel** la relance |
 | **Accords et registre** | Les accords, leurs altérations et les cases vides suivent la palette OneMotion. Les plages de notes suivent la tonalité. Chaque accord est joué autour de sa fondamentale, la quinte en dessous (en Do : Am = Mi–La–Do, G = Ré–Sol–Si, F = Do–Fa–La), et sa hauteur suit son degré : de la tonique (I) au VII, accords et basse montent toujours, dans toutes les gammes, et un accord sonne à la même hauteur à chaque fois qu’il revient. Avec **Once**, le réglage initial reprend le projet de référence : en Fa♯ majeur, l’accord **B** joue **Fa♯3–Si3–Ré♯4** sur une basse **Si1**. **Ranges** permet de choisir séparément le début de la plage des accords ou de la basse et de revenir au réglage de référence. **Edit** donne accès à 82 types d’accords, dont add9, mmaj7 et 13#11 |
 | **Instruments intégrés** | Piano, E-Piano, Organ, Pad, Pluck, Strings + reverb (Room, Hall, Church) |
 | **MIDI Out** | Pilote tes propres VST avec la progression |
@@ -42,6 +44,8 @@ Le fonctionnement s'inspire du [Chord Player de OneMotion](https://www.onemotion
 | **CAPTURE (IA)** | Transforme un sample ou l'audio d'une piste en notes MIDI avec le modèle Basic Pitch de Spotify, directement dans le plugin et sans connexion. Les notes s'écoutent avec les instruments du plugin, se nettoient au clic et se glissent dans le DAW. **ACCORDS → PROGRESSION** en tire la tonalité et les accords. Voir [CAPTURE](#capture--de-laudio-au-midi) |
 
 ## Utilisation
+
+> Au premier lancement, la visite guidée montre tout cela en 6 étapes ; ⚙ → **Revoir le tutoriel** pour la refaire.
 
 1. **SCALE** : choisis la tonalité et la gamme. La palette se met à jour.
 2. **Clic sur un accord** : tu l'entends tout de suite.
@@ -142,6 +146,8 @@ Source/
 ├── SwellSynth.h         instruments intégrés
 ├── PluginProcessor.*    paramètres, progression (undo/redo), synchro DAW, export MIDI
 ├── PluginEditor.*       interface : palette, progression, clavier
+├── TutorialOverlay.h    visite guidée du premier lancement
+├── SwellLang.h          langue de l'interface (choix du plugin, sinon celui de l'app) et retraduction
 ├── CapturePanel.*       interface de l'onglet CAPTURE (forme d'onde, sélection, notes)
 ├── Capture/
 │   ├── OnnxLite.*       lecteur ONNX minimal (les 23 opérations du modèle Basic Pitch)

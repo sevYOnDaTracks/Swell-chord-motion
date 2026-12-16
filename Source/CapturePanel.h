@@ -16,6 +16,7 @@ public:
 
     void paint (juce::Graphics&) override;
     void resized() override;
+    int getWaveBottom() const { return waveArea.getBottom(); }   // the guided tour frames the panel down to here
     void visibilityChanged() override;
     void mouseMove (const juce::MouseEvent&) override;
     void mouseExit (const juce::MouseEvent&) override;

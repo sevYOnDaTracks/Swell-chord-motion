@@ -74,6 +74,7 @@ inline juce::PropertiesFile::Options options()
     return o;
 }
 
+// Theme colour and language of the plug-in, read once per process (the editor and the parameters need them)
 inline void loadTheme()
 {
     static bool loaded = false;
@@ -82,6 +83,9 @@ inline void loadTheme()
         loaded = true;
         juce::PropertiesFile settings (options());
         SwellColours::applyTheme (settings.getIntValue ("theme", 0));
+        // "" = follow the Swell Audio app; "en", "fr" or "es" = chosen in the plug-in, which wins
+        const auto code = settings.getValue ("language");
+        if (code.isNotEmpty()) swell::setLanguageOverride (swell::languageFromCode (code));
     }
 }
 
@@ -90,6 +94,30 @@ inline void saveTheme (int index)
     SwellColours::applyTheme (index);
     juce::PropertiesFile settings (options());
     settings.setValue ("theme", index);
+    settings.saveIfNeeded();
+}
+
+// -1 = follow the app again
+inline void saveLanguage (int lang)
+{
+    swell::setLanguageOverride (lang);
+    juce::PropertiesFile settings (options());
+    if (lang < 0) settings.removeValue ("language");
+    else          settings.setValue ("language", swell::languageCode (lang));
+    settings.saveIfNeeded();
+}
+
+// The guided tour is shown once, at the first opening of the plug-in
+inline bool tutorialSeen()
+{
+    juce::PropertiesFile settings (options());
+    return settings.getBoolValue ("tutorialSeen", false);
+}
+
+inline void setTutorialSeen()
+{
+    juce::PropertiesFile settings (options());
+    settings.setValue ("tutorialSeen", true);
     settings.saveIfNeeded();
 }
 } // namespace SwellSettings
@@ -323,7 +351,7 @@ public:
         using namespace SwellColours;
         auto r = juce::Rectangle<float> ((float) x, (float) y, (float) w, (float) h).reduced (0.5f);
         drawSurface (g, r, slider.isMouseOverOrDragging() ? control.brighter (0.08f) : control, 7.0f, border);
-        auto strip = r.reduced (7.0f, 4.0f).removeFromBottom (3.0f);
+        auto strip = r.reduced (9.0f, 4.5f).removeFromBottom (2.5f);
         const float fraction = (float) slider.valueToProportionOfLength (slider.getValue());
         g.setColour (track);
         g.fillRoundedRectangle (strip, 1.5f);
@@ -332,6 +360,15 @@ public:
             g.setGradientFill (themeGradient (strip));
             g.fillRoundedRectangle (strip.withWidth (juce::jmax (3.0f, strip.getWidth() * fraction)), 1.5f);
         }
+    }
+
+    // The value of a bar slider (VOL 80, VEL 89, TEMPO...) sits above its strip, with a clear gap
+    juce::Slider::SliderLayout getSliderLayout (juce::Slider& slider) override
+    {
+        auto layout = LookAndFeel_V4::getSliderLayout (slider);
+        if (slider.getSliderStyle() == juce::Slider::LinearBar)
+            layout.textBoxBounds = slider.getLocalBounds().withTrimmedBottom (8);
+        return layout;
     }
 
     juce::Font getTextButtonFont (juce::TextButton&, int) override { return swellFont (13.0f, true); }

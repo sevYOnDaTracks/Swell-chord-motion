@@ -264,20 +264,23 @@ void CapturePanel::resized()
 
     auto rowB = area.removeFromTop (26);
     controlsArea = rowB;
-    barsLabel = rowB.removeFromLeft (48);
+    // Captions as wide as their text in the current language (MESURES, COMPASES...), plus the gap to the control
+    auto caption = [] (const String& t) { return roundToInt (GlyphArrangement::getStringWidth (swellFont (11.5f, true), t)) + 12; };
+    barsLabel = rowB.removeFromLeft (caption (swell::tr ("BARS", "MESURES", "COMPASES")));
     for (auto& b : barButtons) b.setBounds (rowB.removeFromLeft (b.getButtonText().length() > 2 ? 52 : 32));
     rowB.removeFromLeft (12);
-    tempoLabel = rowB.removeFromLeft (54);
+    tempoLabel = rowB.removeFromLeft (caption ("TEMPO"));
     tempoSlider.setBounds (rowB.removeFromLeft (92));
     rowB.removeFromLeft (4);
     dawTempoButton.setBounds (rowB.removeFromLeft (44));
     rowB.removeFromLeft (12);
-    gridLabel = rowB.removeFromLeft (42);
-    gridBox.setBounds (rowB.removeFromLeft (76));
+    gridLabel = rowB.removeFromLeft (caption (swell::tr ("GRID", "GRILLE", "REJILLA")));
+    gridBox.setBounds (rowB.removeFromLeft (72));
     rowB.removeFromLeft (12);
-    notesLabel = rowB.removeFromLeft (52);
-    notesBox.setBounds (rowB.removeFromLeft (118));
-    chordsButton.setBounds (rowB.removeFromRight (206));
+    notesLabel = rowB.removeFromLeft (caption ("NOTES"));
+    notesBox.setBounds (rowB.removeFromLeft (124));
+    rowB.removeFromLeft (10);
+    chordsButton.setBounds (rowB);   // the rest of the row
 
     area.removeFromTop (6);
     rollArea = area;
@@ -455,16 +458,18 @@ void CapturePanel::paint (Graphics& g)
         PathStrokeType (1.2f).createDashedStroke (dashed, outline, dashes, 2);
         g.setColour (dropHighlight ? accent : dim.withAlpha (0.5f));
         g.fillPath (dashed);
+        // Two lines centred in the dashed frame, with a margin above and below
+        const auto lines = waveArea.withSizeKeepingCentre (waveArea.getWidth() - 24, 28);
         g.setColour (dropHighlight ? accent : SwellColours::text);
-        g.setFont (swellFont (13.5f, true));
+        g.setFont (swellFont (13.0f, true));
         g.drawText (busy ? swell::tr ("Reading the audio...", "Lecture de l'audio...", "Leyendo el audio...")
                          : swell::tr ("Drop an audio file here (WAV, AIFF, MP3, FLAC)  -  or REC from the side-chain",
                                       "Dépose un fichier audio ici (WAV, AIFF, MP3, FLAC)  -  ou REC depuis le side-chain",
                                       "Suelta un archivo de audio aquí (WAV, AIFF, MP3, FLAC)  -  o REC desde el side-chain"),
-                    waveArea.withTrimmedBottom (18), Justification::centred);
-        g.setFont (swellFont (11.5f));
+                    lines.withHeight (15), Justification::centred);
+        g.setFont (swellFont (11.0f));
         g.setColour (dim);
-        g.drawText (honestHint(), waveArea.withTrimmedTop (28), Justification::centred);
+        g.drawText (honestHint(), lines.withTrimmedTop (16), Justification::centred);
     }
     else
     {

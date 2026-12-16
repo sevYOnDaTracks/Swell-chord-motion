@@ -134,4 +134,13 @@ if(SWELL_BUILD_TESTS)
     target_compile_definitions(SwellCapture PRIVATE
         $<TARGET_PROPERTY:SwellChordMotion,COMPILE_DEFINITIONS>)
     add_test(NAME Capture COMMAND SwellCapture)
+
+    # Language chosen in the plug-in (over the Swell Audio app's), applied at once; Settings menu; guided tour
+    add_executable(SwellLanguage Tests/Language.cpp)
+    target_link_libraries(SwellLanguage PRIVATE SwellChordMotion)
+    target_include_directories(SwellLanguage PRIVATE Source
+        $<TARGET_PROPERTY:SwellChordMotion,INCLUDE_DIRECTORIES>)
+    target_compile_definitions(SwellLanguage PRIVATE
+        $<TARGET_PROPERTY:SwellChordMotion,COMPILE_DEFINITIONS>)
+    add_test(NAME Language COMMAND SwellLanguage)
 endif()
