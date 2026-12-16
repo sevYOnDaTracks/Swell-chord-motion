@@ -711,14 +711,14 @@ void CapturePanel::DragButton::paint (Graphics& g)
     const auto r = getLocalBounds().toFloat().reduced (0.5f);
     Path shape;
     shape.addRoundedRectangle (r.reduced (1.0f), 7.0f);
-    if (isEnabled())
-        DropShadow (accent.withAlpha (isMouseOverOrDragging() ? 0.55f : 0.3f), 12, {}).drawForPath (g, shape);
-    g.setGradientFill (themeGradient (r, isEnabled() ? 1.0f : 0.35f));
-    g.fillRoundedRectangle (r, 7.0f);
-    g.setGradientFill (ColourGradient (Colours::white.withAlpha (isMouseOverOrDragging() ? 0.3f : 0.2f), 0.0f, r.getY(),
-                                       Colours::transparentWhite, 0.0f, r.getCentreY(), false));
-    g.fillRoundedRectangle (r.reduced (1.0f), 6.0f);
-    g.setColour (backgroundLow);
+    // Sober: graphite with a theme outline (the progression's DRAG MIDI below stays the filled one)
+    const bool over = isMouseOverOrDragging() && isEnabled();
+    const float alpha = isEnabled() ? 1.0f : 0.35f;
+    g.setColour ((over ? triadPad.brighter (0.12f) : triadPad).withMultipliedAlpha (alpha));
+    g.fillPath (shape);
+    g.setColour (accent.withAlpha ((over ? 0.95f : 0.6f) * alpha));
+    g.strokePath (shape, PathStrokeType (over ? 1.6f : 1.2f));
+    g.setColour (accent.withAlpha (alpha));
     g.setFont (swellFont (13.0f, true));
     g.drawFittedText (swell::tr ("DRAG MIDI", "GLISSER MIDI", "ARRASTRAR MIDI") + String::fromUTF8 (" \xe2\x86\x93"),
                       r.toNearestInt().reduced (6, 0), Justification::centred, 1);

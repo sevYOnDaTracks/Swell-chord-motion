@@ -456,21 +456,27 @@ int snapshot (const File& png)
     proc.capture.loadFile (wav);
     waitReady (proc.capture);
     std::unique_ptr<AudioProcessorEditor> editor (proc.createEditor());
-    std::function<void (Component&)> clickCaptureTab = [&] (Component& parent)
+    // Clicks a tab of the editor ("Chords", "Result", "Capture") and draws the window into a PNG
+    std::function<void (Component&, const String&)> clickTab = [&] (Component& parent, const String& name)
     {
         for (auto* child : parent.getChildren())
         {
-            if (auto* b = dynamic_cast<TextButton*> (child); b != nullptr && b->getButtonText().equalsIgnoreCase ("Capture") && b->onClick)
+            if (auto* b = dynamic_cast<TextButton*> (child); b != nullptr && b->getButtonText().equalsIgnoreCase (name) && b->onClick)
                 b->onClick();
-            clickCaptureTab (*child);
+            clickTab (*child, name);
         }
     };
-    clickCaptureTab (*editor);
-    proc.capture.update();
-    const auto image = editor->createComponentSnapshot (editor->getLocalBounds(), true, 2.0f);
-    png.deleteFile();
-    FileOutputStream out (png);
-    const bool ok = PNGImageFormat().writeImageToStream (image, out);
+    auto shoot = [&] (const String& tab, const File& file)
+    {
+        clickTab (*editor, tab);
+        proc.capture.update();
+        const auto image = editor->createComponentSnapshot (editor->getLocalBounds(), true, 2.0f);
+        file.deleteFile();
+        FileOutputStream out (file);
+        return PNGImageFormat().writeImageToStream (image, out);
+    };
+    const auto palette = png.getSiblingFile (png.getFileNameWithoutExtension() + "-palette.png");
+    const bool ok = shoot ("Capture", png) && shoot ("Chords", palette);
     editor.reset();
     folder.deleteRecursively();
     std::cout << (ok ? "Snapshot: " : "Snapshot failed: ") << png.getFullPathName() << std::endl;
