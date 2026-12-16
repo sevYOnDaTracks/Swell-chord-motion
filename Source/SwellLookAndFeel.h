@@ -391,9 +391,65 @@ public:
         const bool on = getToggleState();
         auto colour = on ? backgroundLow : (isEnabled() ? SwellColours::text : dim.withAlpha (0.35f));
         const float size = (float) juce::jmin (getWidth(), getHeight()) * 0.52f;
+        if (lit && ! on)
+        {
+            // Playing because the DAW plays: theme outline and icon, without the button being pressed
+            g.setColour (accent.withAlpha (0.85f));
+            g.drawRoundedRectangle (getLocalBounds().toFloat().reduced (1.0f), 7.0f, 1.5f);
+            colour = accent;
+        }
         SwellIcons::draw (g, on ? kindOn : kind, getLocalBounds().toFloat().withSizeKeepingCentre (size, size), colour);
+    }
+
+    void setLit (bool shouldLight)
+    {
+        if (shouldLight != lit) { lit = shouldLight; repaint(); }
     }
 
 private:
     SwellIcons::Kind kind, kindOn;
+    bool lit = false;
+};
+
+// An on / off switch with its label: [ (o-) DAW SYNC ]. Clearer than a lit button for a mode that stays on.
+// "live" lights the switch's dot while the DAW plays.
+class SwitchButton : public juce::Button
+{
+public:
+    explicit SwitchButton (const juce::String& name) : juce::Button (name) { setClickingTogglesState (true); }
+
+    void setLive (bool isLive)
+    {
+        if (isLive != live) { live = isLive; repaint(); }
+    }
+
+    void paintButton (juce::Graphics& g, bool over, bool down) override
+    {
+        using namespace SwellColours;
+        const bool on = getToggleState();
+        auto r = getLocalBounds().toFloat().reduced (0.5f);
+        drawSurface (g, r, down ? control.darker (0.1f) : (over ? control.brighter (0.1f) : control), 7.0f,
+                     on ? accent.withAlpha (over ? 0.8f : 0.55f) : (over ? accent.withAlpha (0.45f) : border));
+
+        auto inner = r.reduced (10.0f, 0.0f);
+        auto rail = inner.removeFromLeft (30.0f).withSizeKeepingCentre (30.0f, 16.0f);
+        g.setColour (on ? accent.withAlpha (0.9f) : dim.withAlpha (0.35f));
+        g.fillRoundedRectangle (rail, 8.0f);
+        const auto knob = (on ? rail.removeFromRight (16.0f) : rail.removeFromLeft (16.0f)).reduced (2.5f);
+        g.setColour (on ? backgroundLow : SwellColours::text.withAlpha (0.85f));
+        g.fillEllipse (knob);
+        if (on && live)
+        {
+            g.setColour (accent);
+            g.fillEllipse (knob.withSizeKeepingCentre (4.0f, 4.0f));
+        }
+
+        inner.removeFromLeft (8.0f);
+        g.setColour (on ? SwellColours::text : SwellColours::text.withAlpha (0.6f));
+        g.setFont (swellFont (12.5f, true));
+        g.drawFittedText (getButtonText(), inner.toNearestInt(), juce::Justification::centredLeft, 1);
+    }
+
+private:
+    bool live = false;
 };

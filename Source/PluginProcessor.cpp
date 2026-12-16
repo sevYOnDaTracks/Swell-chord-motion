@@ -505,7 +505,8 @@ void SwellChordMotionProcessor::processBlock (AudioBuffer<float>& buffer, MidiBu
         if (! licence->isUnlocked())
         {
             midi.addEvents (generated, 0, numSamples, 0);
-            wasPlaying = internalRunning = false;
+            wasPlaying = internalRunning = hostWasPlaying = false;
+            hostPlayingNow = false;
             currentChord = -1;
             return;
         }
@@ -570,13 +571,24 @@ void SwellChordMotionProcessor::processBlock (AudioBuffer<float>& buffer, MidiBu
                 {
                     if (auto ppq = pos->getPpqPosition())
                     {
-                        startPpq = *ppq;
+                        // Each new play starts where the DAW is. A jump back while it keeps playing is a loop
+                        // (FL Studio plays an empty pattern as 1 bar): carry on through the progression,
+                        // still on the DAW's beat (the offset is a whole number of sixteenths).
+                        if (! hostWasPlaying)
+                            hostOffset = 0.0;
+                        else if (*ppq < lastHostEndPpq - 0.05)
+                            hostOffset += std::round ((lastHostEndPpq - *ppq) * 4.0) / 4.0;
+                        lastHostEndPpq = *ppq + numSamples * bpm / 60.0 / sr;
+                        startPpq = *ppq + hostOffset;
                         playing = hostPlaying = true;
                     }
                 }
             }
         }
     }
+
+    hostWasPlaying = hostPlaying;
+    hostPlayingNow = hostPlaying;
 
     // The play button runs an internal clock whenever the host transport is stopped
     const bool internalPlay = playParam->load() > 0.5f;

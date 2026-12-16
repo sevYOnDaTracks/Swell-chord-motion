@@ -947,10 +947,9 @@ SwellChordMotionEditor::SwellChordMotionEditor (SwellChordMotionProcessor& p)
     addAndMakeVisible (arpMirrorButton);
     arpMirrorAttachment = std::make_unique<AudioProcessorValueTreeState::ButtonAttachment> (proc.apvts, "arpMirror", arpMirrorButton);
 
-    followHostButton.setClickingTogglesState (true);
-    followHostButton.setTooltip (swell::tr ("On: the progression plays when the DAW plays. Off: it plays only with PLAY, at the DAW tempo",
-                                            "Allumé : la progression joue quand le DAW joue. Éteint : elle joue seulement avec PLAY, au tempo du DAW",
-                                            "Encendido: la progresión suena cuando el DAW reproduce. Apagado: solo suena con PLAY, al tempo del DAW"));
+    followHostButton.setTooltip (swell::tr ("On (default): the progression starts and stops with the DAW, on its beat, all of it even when the DAW loops one bar. Off: it plays only with the play button, at the DAW tempo",
+                                            "Allumé (par défaut) : la progression démarre et s'arrête avec le DAW, sur sa mesure, en entier même si le DAW boucle sur 1 mesure. Éteint : elle joue seulement avec le bouton lecture, au tempo du DAW",
+                                            "Encendido (por defecto): la progresión arranca y se detiene con el DAW, a su compás, entera aunque el DAW repita un compás. Apagado: solo suena con el botón de reproducción, al tempo del DAW"));
     if (proc.wrapperType == AudioProcessor::wrapperType_Standalone)
         addChildComponent (followHostButton);
     else
@@ -1547,6 +1546,9 @@ void SwellChordMotionEditor::timerCallback()
     if (swell::language() != shownLanguage)
         applyLanguage();       // the language was changed in another window
     lane.setPlaying (proc.currentChord.load());
+    const bool dawPlays = proc.hostPlayingNow.load();
+    followHostButton.setLive (dawPlays);
+    playButton.setLit (dawPlays);
     undoButton.setEnabled (proc.undoManager.canUndo());
     redoButton.setEnabled (proc.undoManager.canRedo());
     const bool synced = proc.hostSynced.load();
@@ -1663,6 +1665,12 @@ void SwellChordMotionEditor::layoutContent()
         row.removeFromRight (8);
         playButton.setBounds (row.removeFromRight (60));
         row.removeFromRight (8);
+        // Transport: the DAW sync switch sits next to the play button (hidden in the Standalone)
+        if (proc.wrapperType != AudioProcessor::wrapperType_Standalone)
+        {
+            followHostButton.setBounds (row.removeFromRight (134));
+            row.removeFromRight (12);
+        }
         redoButton.setBounds (row.removeFromRight (40));
         row.removeFromRight (4);
         undoButton.setBounds (row.removeFromRight (40));
@@ -1705,8 +1713,6 @@ void SwellChordMotionEditor::layoutContent()
         arpStepBox.setBounds (row.removeFromLeft (80));
         row.removeFromLeft (14);
         arpMirrorButton.setBounds (row.removeFromLeft (90));
-        row.removeFromLeft (8);
-        followHostButton.setBounds (row.removeFromLeft (110));
         velocitySlider.setBounds (row.removeFromRight (96));
         velocityLabel.setBounds (row.removeFromRight (44).withTrimmedRight (8));
     }

@@ -105,6 +105,7 @@ public:
     std::atomic<int> progressionVersion { 0 };
     std::atomic<double> currentBpm { 100.0 };
     std::atomic<bool> hostSynced { false };
+    std::atomic<bool> hostPlayingNow { false };   // the progression follows the DAW, which is playing
 
 private:
     static juce::AudioProcessorValueTreeState::ParameterLayout createLayout();
@@ -165,6 +166,10 @@ private:
     double sr = 44100.0;
     double internalPpq = 0.0, lastEndPpq = 0.0;
     bool wasPlaying = false, internalRunning = false;
+    // The DAW loops back while playing (FL Studio's 1-bar pattern, a loop region): the progression goes on
+    // instead of restarting on its first chord. hostOffset is added to the DAW position until it stops.
+    double hostOffset = 0.0, lastHostEndPpq = 0.0;
+    bool hostWasPlaying = false;
     int lastStyle = -1;
     ChordEngine::ArpSettings lastArp { -1, -1, false };
     ChordEngine::Voicing lastVoicing { -1, -1 };
