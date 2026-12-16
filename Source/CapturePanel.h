@@ -73,12 +73,12 @@ private:
                                          "Escuchar con el instrumento del plugin (al tempo del sample)"), SwellIcons::play, SwellIcons::stop };
     std::array<juce::TextButton, 5> barButtons;   // 1, 2, 4, 8, FREE
     juce::Slider tempoSlider;
-    juce::ComboBox gridBox, notesBox;
+    juce::ComboBox gridBox, notesBox, kindBox;
     DragButton dragButton { *this };
     std::unique_ptr<juce::FileChooser> chooser;
 
     juce::Rectangle<int> titleArea, statusArea, waveArea, controlsArea, rollArea, meterArea;
-    juce::Rectangle<int> barsLabel, tempoLabel, gridLabel, notesLabel;
+    juce::Rectangle<int> barsLabel, tempoLabel, gridLabel, notesLabel, kindLabel;
 
     std::shared_ptr<const swell::capture::CaptureEngine::Source> shownSource;
     std::vector<swell::capture::CapturedNote> notes;

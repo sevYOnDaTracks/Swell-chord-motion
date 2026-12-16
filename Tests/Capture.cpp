@@ -153,6 +153,82 @@ void checkTranscription()
     check (BasicPitch::notes (bp.predict (silence)).empty(), "notes found in silence");
 }
 
+// An 808-like sub: a sine with a little 2nd and 3rd harmonic (as a saturated 808), slow decay
+void addSub (std::vector<float>& audio, double rate, int pitch, double start, double length, float gain = 0.5f)
+{
+    const double f0 = 440.0 * std::pow (2.0, (pitch - 69) / 12.0);
+    const auto from = (size_t) (start * rate), count = (size_t) (length * rate);
+    if (audio.size() < from + count) audio.resize (from + count, 0.0f);
+    for (size_t i = 0; i < count; ++i)
+    {
+        const double t = (double) i / rate, w = 2.0 * MathConstants<double>::pi * f0 * t;
+        const double env = jmin (1.0, t / 0.01) * std::exp (-t * 0.6) * jmin (1.0, (length - t) / 0.03);
+        audio[from + i] += (float) (gain * env * (std::sin (w) + 0.8 * std::sin (2.0 * w) + 0.5 * std::sin (3.0 * w)));
+    }
+}
+
+// The clean-up for real files: leftovers of a separated stem, bass mode, kinds of sources
+void checkSourceKinds()
+{
+    const BasicPitch bp (BinaryData::nmp_onnx, (size_t) BinaryData::nmp_onnxSize);
+    const double rate = BasicPitch::sampleRate;
+
+    // A played phrase, then 3 s of the same tones 50 dB down (what a piano stem keeps of other instruments):
+    // Basic Pitch hears the leftovers as notes, the plug-in drops them
+    std::vector<float> stem;
+    const int phrase[] { 60, 64, 67, 72 };
+    for (int i = 0; i < 4; ++i) addTone (stem, rate, phrase[i], i * 0.5, 0.5);
+    for (int i = 0; i < 4; ++i) addTone (stem, rate, phrase[3 - i] + 2, 2.5 + i * 0.7, 0.7, 0.25f * 0.0032f);
+    stem.resize ((size_t) (6.0 * rate), 0.0f);
+    const auto act = bp.predict (stem);
+    const auto raw = BasicPitch::notes (act);
+    check (std::count_if (raw.begin(), raw.end(), [] (const DetectedNote& n) { return n.start > 2.3; }) >= 2,
+           "the test needs Basic Pitch to hear the leftovers: " + String ((int) raw.size()) + " notes");
+    for (int sensitivity = 0; sensitivity <= 2; ++sensitivity)
+    {
+        const auto kept = findNotes (act, stem, sensitivity, SourceKind::automatic);
+        check (std::none_of (kept.begin(), kept.end(), [] (const DetectedNote& n) { return n.start > 2.3; }),
+               "leftovers kept at sensitivity " + String (sensitivity));
+        for (int p : phrase)
+            check (std::any_of (kept.begin(), kept.end(), [p] (const DetectedNote& n) { return n.pitch == p && n.start < 2.0; }),
+                   "played note " + String (p) + " lost at sensitivity " + String (sensitivity));
+    }
+
+    // Bass: an 808 on G#0 (26 Hz, under Basic Pitch's A0) then C#1, with a quiet fifth on top of the C#1
+    std::vector<float> bass;
+    addSub (bass, rate, 20, 0.0, 1.5);
+    addSub (bass, rate, 25, 1.6, 1.4);
+    addSub (bass, rate, 32, 1.8, 1.0, 0.08f);
+    bass.resize ((size_t) (3.5 * rate), 0.0f);
+    const auto bassAct = bp.predict (bass);
+    const auto line = findNotes (bassAct, bass, 1, SourceKind::bass);
+    String got;
+    for (const auto& n : line) got << n.pitch << "@" << String (n.start, 2) << "-" << String (n.end, 2) << " ";
+    check (! line.empty() && line.front().pitch == 20 && line.front().start < 0.1, "bass: G#0 first: " + got);
+    // (the soft attack of this synthetic sub is heard about 0.2 s late by the model itself)
+    check (std::any_of (line.begin(), line.end(), [] (const DetectedNote& n) { return n.pitch == 25 && n.start > 1.5 && n.start < 1.9; }),
+           "bass: C#1 from 1.6 s: " + got);
+    check (std::none_of (line.begin(), line.end(), [] (const DetectedNote& n) { return n.pitch == 32 || n.pitch == 39; }),
+           "bass: the octave and the twelfth of the G#0, the quiet fifth over the C#1: gone: " + got);
+    for (size_t i = 1; i < line.size(); ++i)
+        check (line[i].start >= line[i - 1].end - 1.0e-9, "bass: one note at a time: " + got);
+    check (std::all_of (line.begin(), line.end(), [] (const DetectedNote& n) { return n.pitch <= 60; }), "bass: range: " + got);
+    const auto autoBass = findNotes (bassAct, bass, 1, SourceKind::automatic);
+    check (std::all_of (autoBass.begin(), autoBass.end(), [] (const DetectedNote& n) { return n.pitch >= 21; }),
+           "auto stays inside Basic Pitch's range");
+
+    // Ranges of the kinds
+    check (profileFor (SourceKind::guitar).minPitch == 40 && profileFor (SourceKind::melody).oneAtATime
+               && ! profileFor (SourceKind::piano).oneAtATime && profileFor (SourceKind::bass).maxPitch == 60, "kind profiles");
+
+    // A note level: a sine at -20 dBFS reads about -20 dB
+    std::vector<float> sine ((size_t) rate);
+    for (size_t i = 0; i < sine.size(); ++i) sine[i] = 0.1f * (float) std::sin (2.0 * MathConstants<double>::pi * 440.0 * (double) i / rate);
+    const float level = noteLevel (sine, rate, { 0.1, 0.9, 69, 0.5f });
+    check (std::abs (level + 20.0f) < 0.5f, "note level of a -20 dB sine: " + String (level));
+    check (noteLevel (sine, rate, { 0.1, 0.9, 57, 0.5f }) < level - 30.0f, "an octave away reads far lower");
+}
+
 void checkHarmonicGhosts()
 {
     std::vector<DetectedNote> notes { { 0.0, 1.0, 60, 0.8f }, { 0.01, 0.9, 72, 0.4f },   // quiet octave: removed
@@ -317,6 +393,15 @@ void checkProcessor (const File& folder)
     engine.setGrid (6);   // OFF
     check (engine.countDeleted() == 0 && ! engine.getNotes().empty(), "grid OFF rebuilds the notes");
     engine.setGrid (defaultGrid);
+
+    // Kind of source: Melody keeps one note at a time; Piano gives the 7 notes back, and is saved with the project
+    engine.setSourceKind (SourceKind::melody);
+    const auto line = engine.getNotes();
+    check (line.size() >= 4, "melody: notes: " + describe (line));
+    for (size_t i = 1; i < line.size(); ++i)
+        check (line[i].start >= line[i - 1].end - 1.0e-9, "melody: one note at a time: " + describe (line));
+    engine.setSourceKind (SourceKind::piano);
+    checkAgainstExpected (engine.getNotes(), "piano");
     engine.toggleNote (1);
 
     // DRAG MIDI: a file with the notes not deleted
@@ -354,6 +439,7 @@ void checkProcessor (const File& folder)
     SwellChordMotionProcessor other;
     other.setStateInformation (state.getData(), (int) state.getSize());
     check (other.capture.getNotes() == engine.getNotes(), "notes saved with the project");
+    check (other.capture.getSourceKind() == SourceKind::piano, "kind of source saved with the project");
     waitReady (other.capture);
     check (other.capture.getNotes() == engine.getNotes(), "reloading the sample keeps the saved notes and deletions");
 
@@ -488,6 +574,7 @@ int snapshot (const File& png, int lang)
     ok = ok && shoot ({}, "-sliders", { 0, 56, 1000, 84 }, 3.0f);           // VOL, VEL up close
     proc.capture.loadFile (wav);
     waitReady (proc.capture);
+    clickTab (*base, tabChords);   // the panel refreshes when it shows again
     ok = ok && shoot (tabCapture, "") && shoot (tabChords, "-palette");
     for (int step = 0; step < 6; ++step)
     {
@@ -528,6 +615,7 @@ int main (int argc, char** argv)
         checkModelLoads();
         checkQuantizeRules();
         checkHarmonicGhosts();
+        checkSourceKinds();
         checkChords();
         checkMidiFile();
         checkTempoFromName();

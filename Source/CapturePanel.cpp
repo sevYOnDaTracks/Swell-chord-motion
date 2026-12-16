@@ -97,13 +97,23 @@ CapturePanel::CapturePanel (SwellChordMotionProcessor& p) : proc (p), engine (p.
                                     "Menos: solo notas claras. Más: también notas suaves (y más errores)."));
     notesBox.onChange = [this] { if (notesBox.getSelectedItemIndex() >= 0) engine.setSensitivity (notesBox.getSelectedItemIndex()); };
 
+    kindBox.addItemList ({ swell::tr ("Auto", "Auto", "Auto"), swell::tr ("Piano", "Piano", "Piano"), swell::tr ("Bass", "Basse", "Bajo"),
+                           swell::tr ("Guitar", "Guitare", "Guitarra"), swell::tr ("Melody", "Mélodie", "Melodía") }, 1);
+    kindBox.setTooltip (swell::tr ("What the sample is. Each type keeps the notes of its range. Bass and Melody keep one note at a time; "
+                                   "Bass also finds 808s deeper than the piano's lowest A.",
+                                   "Ce qu'est le sample. Chaque type garde les notes de sa tessiture. Basse et Mélodie gardent une note à la fois ; "
+                                   "Basse trouve aussi les 808 plus graves que le la le plus grave du piano.",
+                                   "Qué es el sample. Cada tipo conserva las notas de su registro. Bajo y Melodía conservan una nota a la vez; "
+                                   "Bajo también encuentra los 808 más graves que el la más grave del piano."));
+    kindBox.onChange = [this] { if (kindBox.getSelectedItemIndex() >= 0) engine.setSourceKind ((swell::capture::SourceKind) kindBox.getSelectedItemIndex()); };
+
     chordsButton.setTooltip (swell::tr ("Finds the key and the chords of these notes, and puts them in the progression (styles and arpeggios then apply)",
                                         "Trouve la tonalité et les accords de ces notes, et les met dans la progression (styles et arpèges s'y appliquent ensuite)",
                                         "Encuentra la tonalidad y los acordes de estas notas, y los pone en la progresión (estilos y arpegios se aplican después)"));
     chordsButton.onClick = [this] { chordsToProgression(); };
 
     for (auto* c : std::initializer_list<Component*> { &openButton, &recButton, &listenButton, &sourceButton, &dawTempoButton,
-                                                       &tempoSlider, &gridBox, &notesBox, &chordsButton, &dragButton })
+                                                       &tempoSlider, &gridBox, &notesBox, &kindBox, &chordsButton, &dragButton })
         addAndMakeVisible (c);
     addChildComponent (restoreButton);
     setTooltip (honestHint());
@@ -211,6 +221,7 @@ void CapturePanel::refresh()
     tempoSlider.setValue (engine.getTempo(), dontSendNotification);
     gridBox.setSelectedItemIndex (engine.getGrid(), dontSendNotification);
     notesBox.setSelectedItemIndex (engine.getSensitivity(), dontSendNotification);
+    kindBox.setSelectedItemIndex ((int) engine.getSourceKind(), dontSendNotification);
     static const int bars[] { 1, 2, 4, 8, 0 };
     for (size_t i = 0; i < barButtons.size(); ++i)
         barButtons[i].setToggleState (engine.getBars() == bars[i], dontSendNotification);
@@ -255,6 +266,9 @@ void CapturePanel::resized()
     meterArea = rowA.removeFromRight (10).reduced (2, 3);
     rowA.removeFromRight (4);
     openButton.setBounds (rowA.removeFromRight (88));
+    rowA.removeFromRight (12);
+    kindBox.setBounds (rowA.removeFromRight (96));
+    kindLabel = rowA.removeFromRight (roundToInt (GlyphArrangement::getStringWidth (swellFont (11.5f, true), swell::tr ("TYPE", "TYPE", "TIPO"))) + 12);
     rowA.removeFromRight (10);
     statusArea = rowA;
 
@@ -443,6 +457,7 @@ void CapturePanel::paint (Graphics& g)
     g.drawText ("TEMPO", tempoLabel.withTrimmedRight (8), Justification::centredRight);
     g.drawText (swell::tr ("GRID", "GRILLE", "REJILLA"), gridLabel.withTrimmedRight (8), Justification::centredRight);
     g.drawText ("NOTES", notesLabel.withTrimmedRight (8), Justification::centredRight);
+    g.drawText (swell::tr ("TYPE", "TYPE", "TIPO"), kindLabel.withTrimmedRight (8), Justification::centredRight);
 
     //==========================================================================
     // Waveform with the selection

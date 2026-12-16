@@ -9,7 +9,7 @@ namespace swell::capture
 namespace
 {
 const Identifier noteId ("NOTE"), fileId ("file"), bpmId ("bpm"), barsId ("bars"), startId ("start"), endId ("end"),
-                 gridId ("grid"), sensId ("sens"), lengthId ("length");
+                 gridId ("grid"), sensId ("sens"), kindId ("kind"), lengthId ("length");
 
 const BasicPitch& model()
 {
@@ -98,6 +98,7 @@ double CaptureEngine::getEnd() const { return jmax (getStart() + 0.05, (double) 
 double CaptureEngine::getTempo() const { return jlimit (40.0, 240.0, (double) tree().getProperty (bpmId, currentTempo())); }
 int CaptureEngine::getGrid() const { return jlimit (0, gridNames().size() - 1, (int) tree().getProperty (gridId, defaultGrid)); }
 int CaptureEngine::getSensitivity() const { return jlimit (0, 2, (int) tree().getProperty (sensId, 1)); }
+SourceKind CaptureEngine::getSourceKind() const { return (SourceKind) jlimit (0, numSourceKinds - 1, (int) tree().getProperty (kindId, 0)); }
 
 double CaptureEngine::getLengthBeats() const
 {
@@ -129,6 +130,7 @@ void CaptureEngine::setRegion (double start, double end)
 void CaptureEngine::setTempo (double bpm) { tree().setProperty (bpmId, jlimit (40.0, 240.0, bpm), nullptr); rebuildNotes(); }
 void CaptureEngine::setGrid (int index) { tree().setProperty (gridId, index, nullptr); rebuildNotes(); }
 void CaptureEngine::setSensitivity (int level) { tree().setProperty (sensId, level, nullptr); rebuildNotes(); }
+void CaptureEngine::setSourceKind (SourceKind kind) { tree().setProperty (kindId, (int) kind, nullptr); rebuildNotes(); }
 
 //==============================================================================
 std::vector<CapturedNote> CaptureEngine::getNotes() const
@@ -266,7 +268,7 @@ void CaptureEngine::run()
 
             if (threadShouldExit() || currentJob != job->id) continue;
             status = Status::transcribing;
-            const auto audio = resample (src->audio.getReadPointer (0), (size_t) src->audio.getNumSamples(), src->sampleRate, BasicPitch::sampleRate);
+            auto audio = resample (src->audio.getReadPointer (0), (size_t) src->audio.getNumSamples(), src->sampleRate, BasicPitch::sampleRate);
             const int threads = jlimit (1, 4, SystemStats::getNumCpus() - 1);
             const int id = job->id;
             result.activations = model().predict (audio, threads, [this, id] (float p)
@@ -275,6 +277,7 @@ void CaptureEngine::run()
                 return ! threadShouldExit() && currentJob == id;
             });
             if (threadShouldExit() || currentJob != job->id) continue;
+            result.modelAudio = std::move (audio);
         }
         catch (const std::exception& e)
         {
@@ -415,11 +418,11 @@ void CaptureEngine::rebuildNotes()
 {
     if (haveActivations)
     {
-        if (detectedSensitivity != getSensitivity())
+        if (detectedSensitivity != getSensitivity() || detectedKind != (int) getSourceKind())
         {
             detectedSensitivity = getSensitivity();
-            detected = BasicPitch::notes (activations, NoteSettings::forSensitivity (detectedSensitivity));
-            if (detectedSensitivity < 2) removeHarmonicGhosts (detected);
+            detectedKind = (int) getSourceKind();
+            detected = findNotes (activations, modelAudio, detectedSensitivity, getSourceKind());
         }
         const double bpm = getTempo(), start = getStart(), length = getLengthBeats();
         auto notes = selectNotes (detected, start, start + length * 60.0 / bpm, bpm);
@@ -538,6 +541,7 @@ void CaptureEngine::update()
         {
             source = result->source;
             activations = std::move (result->activations);
+            modelAudio = std::move (result->modelAudio);
             haveActivations = true;
             status = Status::ready;
             // A new sample: FREE selects up to 4 bars from the start
@@ -545,7 +549,7 @@ void CaptureEngine::update()
                 tree().setProperty (endId, jmin (source->seconds(), getStart() + 16.0 * 60.0 / getTempo()), nullptr);
         }
         regionAudioKey = {};
-        detectedSensitivity = -1;
+        detectedSensitivity = detectedKind = -1;
         if (result->keepNotes || ! haveActivations) publish();
         else rebuildNotes();
     }

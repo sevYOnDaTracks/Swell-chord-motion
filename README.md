@@ -75,14 +75,17 @@ L'onglet **Capture** écoute un audio et écrit les notes qu'il entend. La déte
    - ou **REC** : envoie une piste dans l'entrée side-chain du plugin. Si le DAW joue, la prise démarre à la mesure suivante et dure le nombre de mesures choisi ; DAW arrêté, elle démarre au premier son. Arrêter le DAW ou **STOP** termine la prise. Elle est gardée en WAV dans `Documents/Swell Chord Motion/Captures`.
 2. **Choisis le passage** : **MESURES** 1, 2, 4 (par défaut) ou 8 au tempo, ou **LIBRE** pour tirer la sélection à la souris. Un clic sur la forme d'onde déplace le début ; molette pour défiler, Cmd + molette pour zoomer. Le **TEMPO** est lu dans le nom du fichier (« 92bpm ») ou repris du DAW.
 3. **Règle le résultat** :
+   - **TYPE** (en haut) : ce qu'est le sample. *Auto* et *Piano* gardent toute la tessiture du piano. *Guitare* garde de Mi2 à Mi6. *Basse* (La0 à Do4) et *Mélodie* (Do2 à Do7) gardent **une note à la fois**. *Basse* trouve aussi les 808 plus graves que le La0 du piano (Sol♯0 à 26 Hz, courant en trap et drill), que le modèle rendait à l'octave ou à la quinte au-dessus ;
    - **GRILLE** : quantification 1/4 à 1/32, triolets, ou **OFF** pour garder le jeu tel quel (1/16 par défaut) ;
-   - **NOTES** : *Moins de notes* garde les notes nettes, *Plus de notes* va aussi chercher les notes faibles (et fait plus d'erreurs). *Moins* et *Normal* enlèvent les fausses notes qu'ajoute souvent le modèle une octave au-dessus d'une note jouée ; *Plus* les garde ;
+   - **NOTES** : *Moins de notes* garde les notes nettes, *Plus de notes* va aussi chercher les notes faibles (et fait plus d'erreurs). *Moins* et *Normal* enlèvent les fausses notes qu'ajoute souvent le modèle une octave au-dessus d'une note jouée ; *Plus* les garde. Dans tous les cas, le plugin mesure le niveau réel de chaque note dans l'audio. Il retire les notes beaucoup plus faibles que les notes fortes du fichier, ou cachées sous une note forte : ce sont les restes d'autres instruments dans un stem séparé ;
    - **un clic sur une note** la supprime (elle reste en pointillés, un autre clic la remet ; Cmd+Z marche aussi).
 4. **Écoute** avec ▶ : les notes jouent avec l'instrument choisi (**INSTR**), en boucle sur la sélection. **SOURCE** ajoute l'audio d'origine pour comparer.
 5. **GLISSER MIDI** dépose les notes dans le DAW (fichier MIDI, canal 1, au tempo de la capture).
 6. **ACCORDS → PROGRESSION** (bonus) : détecte la tonalité, règle **SCALE** et remplit la progression avec un accord par demi-mesure, fusionné quand il se répète.
 
 > **Ce qu'il faut savoir** : la détection est très bonne sur **un instrument seul** (piano, guitare, voix, basse, synthé). Sur **un morceau complet** (batterie, voix et instruments mélangés), les notes sont approximatives : c'est un point de départ à nettoyer, pas une partition. Les sons très brillants peuvent encore donner quelques notes fantômes à l'octave ou à la douzième.
+>
+> **Stems séparés** (piano, basse, instruments tirés d'un morceau) : ils gardent des restes des autres instruments. Basic Pitch ramène chaque fenêtre de 2 s à pleine échelle, donc il entend ces restes comme des notes. Le plugin les retire en mesurant le niveau réel de chaque note. Sur une basse ou un 808, choisis **TYPE → Basse**.
 
 Limites de cette version :
 

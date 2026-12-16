@@ -70,6 +70,162 @@ inline void removeHarmonicGhosts (std::vector<DetectedNote>& notes)
     notes.resize (k);
 }
 
+//==============================================================================
+// What the sample is. Sets the range of the notes, and whether a single note sounds at a time.
+enum class SourceKind { automatic, piano, bass, guitar, melody };
+constexpr int numSourceKinds = 5;
+
+struct KindProfile { int minPitch = 21, maxPitch = 108; bool oneAtATime = false; };
+inline KindProfile profileFor (SourceKind kind)
+{
+    switch (kind)
+    {
+        case SourceKind::bass:   return { 21, 60, true };    // A0 - C4 (deeper 808s: findBassFundamentals)
+        case SourceKind::guitar: return { 40, 88, false };   // E2 - E6
+        case SourceKind::melody: return { 36, 96, true };    // a voice, a lead, a flute...
+        case SourceKind::piano:
+        case SourceKind::automatic:
+        default:                 return {};
+    }
+}
+
+// Level of a note in the audio, in dB: a Hann-windowed DFT at its pitch over its first half second
+// (at least 4 periods), read as a sine amplitude. Basic Pitch scales each 2 s window of audio to its own
+// loudest sound, so it hears the leftovers of a stem from source separation (the 808 in a piano stem,
+// a bit of piano in a quiet part) as clearly as the instrument: the real level tells them apart.
+inline float noteLevel (const std::vector<float>& audio, double sampleRate, const DetectedNote& n)
+{
+    const double f = 440.0 * std::pow (2.0, (n.pitch - 69) / 12.0);
+    const double length = juce::jmax (juce::jlimit (0.06, 0.5, n.end - n.start), 4.0 / f);
+    const auto from = (size_t) juce::jmax (0.0, n.start * sampleRate);
+    if (from >= audio.size()) return -120.0f;
+    const size_t count = juce::jmin ((size_t) (length * sampleRate), audio.size() - from);
+    if (count < 32) return -120.0f;
+
+    const double coeff = 2.0 * std::cos (juce::MathConstants<double>::twoPi * f / sampleRate);
+    double s1 = 0.0, s2 = 0.0, windowSum = 0.0;
+    for (size_t i = 0; i < count; ++i)
+    {
+        const double w = 0.5 - 0.5 * std::cos (juce::MathConstants<double>::twoPi * (double) i / (double) (count - 1));
+        windowSum += w;
+        const double s = audio[from + i] * w + coeff * s1 - s2;
+        s2 = s1;
+        s1 = s;
+    }
+    const double power = juce::jmax (0.0, s1 * s1 + s2 * s2 - coeff * s1 * s2);
+    return (float) (20.0 * std::log10 (2.0 * std::sqrt (power) / juce::jmax (1.0e-9, windowSum) + 1.0e-9));
+}
+
+// Notes far under the loudest notes of the file (gateDb under the 95th percentile of the levels) are
+// leftovers or noise: removed. So are notes far under (maskDb) a note that sounds through most of them.
+// Returns the levels of the notes kept, in their order.
+inline std::vector<float> keepAudibleNotes (std::vector<DetectedNote>& notes, const std::vector<float>& audio, double sampleRate,
+                                            float gateDb, float maskDb)
+{
+    std::vector<float> levels;
+    if (notes.empty() || audio.empty()) return levels;
+    for (const auto& n : notes) levels.push_back (noteLevel (audio, sampleRate, n));
+    auto sorted = levels;
+    const auto at = (size_t) std::floor (0.95 * (double) (sorted.size() - 1));
+    std::nth_element (sorted.begin(), sorted.begin() + (std::ptrdiff_t) at, sorted.end());
+    const float reference = sorted[at];
+
+    std::vector<bool> keep (notes.size());
+    for (size_t i = 0; i < notes.size(); ++i) keep[i] = levels[i] >= reference - gateDb;
+    std::vector<bool> masked (notes.size(), false);
+    for (size_t i = 0; i < notes.size(); ++i)
+    {
+        if (! keep[i]) continue;
+        const auto& n = notes[i];
+        for (size_t j = 0; j < notes.size(); ++j)
+        {
+            if (j == i || ! keep[j]) continue;
+            const double overlap = juce::jmin (n.end, notes[j].end) - juce::jmax (n.start, notes[j].start);
+            if (overlap > 0.5 * (n.end - n.start) && levels[i] < levels[j] - maskDb) { masked[i] = true; break; }
+        }
+    }
+    size_t k = 0;
+    for (size_t i = 0; i < notes.size(); ++i)
+        if (keep[i] && ! masked[i]) { notes[k] = notes[i]; levels[k] = levels[i]; ++k; }
+    notes.resize (k);
+    levels.resize (k);
+    return levels;
+}
+
+// A bass or a melody: one note at a time. Notes starting together (60 ms): the louder one stays; the bass
+// takes the lower one unless it is 6 dB quieter (Basic Pitch also hears the octave of an 808). A note that
+// starts while another sounds cuts it, unless it is 12 dB quieter: then it is the tail of a harmonic, gone.
+inline void oneNoteAtATime (std::vector<DetectedNote>& notes, std::vector<float> levels, bool preferLow)
+{
+    std::vector<size_t> order (notes.size());
+    for (size_t i = 0; i < order.size(); ++i) order[i] = i;
+    std::sort (order.begin(), order.end(), [&] (size_t a, size_t b)
+               { return notes[a].start != notes[b].start ? notes[a].start < notes[b].start : notes[a].pitch < notes[b].pitch; });
+    std::vector<DetectedNote> line;
+    std::vector<float> lineLevels;
+    for (auto i : order)
+    {
+        const auto& n = notes[i];
+        const float level = levels[i];
+        if (! line.empty() && line.back().end > n.start)
+        {
+            auto& last = line.back();
+            if (n.start - last.start < 0.06)
+            {
+                const bool wins = preferLow ? (n.pitch < last.pitch ? level >= lineLevels.back() - 6.0f : level > lineLevels.back() + 6.0f)
+                                            : level > lineLevels.back();
+                if (wins) { last = n; lineLevels.back() = level; }
+                continue;
+            }
+            if (level < lineLevels.back() - 12.0f) continue;
+            last.end = n.start;
+        }
+        line.push_back (n);
+        lineLevels.push_back (level);
+    }
+    notes = std::move (line);
+}
+
+// Basic Pitch stops at A0 (27.5 Hz). A deeper 808 (G#0 is 26 Hz, common in trap and drill) comes out on its
+// octave or its twelfth, where its harmonics are: the note goes down to the real fundamental when the audio
+// has it, at most 12 dB under the note found (for the twelfth, the octave between must sound too).
+constexpr int lowestBassPitch = 16;   // E0, 20.6 Hz
+
+inline void findBassFundamentals (std::vector<DetectedNote>& notes, const std::vector<float>& levels, const std::vector<float>& audio, double sampleRate)
+{
+    for (size_t i = 0; i < notes.size(); ++i)
+    {
+        auto& n = notes[i];
+        auto levelAt = [&] (int pitch) { auto probe = n; probe.pitch = pitch; return noteLevel (audio, sampleRate, probe); };
+        const float level = levels[i];
+        if (n.pitch - 19 >= lowestBassPitch && levelAt (n.pitch - 19) >= level - 12.0f && levelAt (n.pitch - 7) >= level - 12.0f)
+            n.pitch -= 19;
+        for (int octaves = 0; octaves < 2 && n.pitch - 12 >= lowestBassPitch && levelAt (n.pitch - 12) >= level - 12.0f; ++octaves)
+            n.pitch -= 12;
+    }
+}
+
+// The whole clean-up after Basic Pitch, for a sensitivity (0 fewer notes, 1 normal, 2 more notes) and a kind
+// of source. `audio` is what the model heard (mono, BasicPitch::sampleRate).
+inline std::vector<DetectedNote> findNotes (const Activations& act, const std::vector<float>& audio, int sensitivity, SourceKind kind)
+{
+    const auto profile = profileFor (kind);
+    auto settings = NoteSettings::forSensitivity (sensitivity);
+    settings.minPitch = profile.minPitch;
+    settings.maxPitch = profile.maxPitch;
+    auto notes = BasicPitch::notes (act, settings);
+    if (sensitivity < 2) removeHarmonicGhosts (notes);
+    static constexpr float gate[] { 30.0f, 35.0f, 40.0f }, mask[] { 20.0f, 25.0f, 30.0f };
+    const int s = juce::jlimit (0, 2, sensitivity);
+    auto levels = keepAudibleNotes (notes, audio, BasicPitch::sampleRate, gate[s], mask[s]);
+    if (kind == SourceKind::bass && levels.size() == notes.size())
+        findBassFundamentals (notes, levels, audio, BasicPitch::sampleRate);
+    if (profile.oneAtATime && levels.size() == notes.size())
+        oneNoteAtATime (notes, std::move (levels), kind == SourceKind::bass);
+    std::sort (notes.begin(), notes.end(), [] (const auto& a, const auto& b) { return a.start != b.start ? a.start < b.start : a.pitch < b.pitch; });
+    return notes;
+}
+
 // Notes that start inside [from, to) seconds, in beats from `from` at `bpm`. Notes are cut at the end.
 inline std::vector<CapturedNote> selectNotes (const std::vector<DetectedNote>& notes, double from, double to, double bpm)
 {

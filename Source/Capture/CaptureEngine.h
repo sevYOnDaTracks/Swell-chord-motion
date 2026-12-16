@@ -51,11 +51,13 @@ public:
     double getTempo() const;        // tempo of the sample, the notes are placed in beats at this tempo
     int getGrid() const;            // gridNames() index
     int getSensitivity() const;     // 0 fewer notes, 1 normal, 2 more notes
+    SourceKind getSourceKind() const;   // what the sample is: range of the notes, one at a time or not
     void setBars (int);
     void setRegion (double start, double end);   // end only counts in FREE
     void setTempo (double bpm);
     void setGrid (int);
     void setSensitivity (int);
+    void setSourceKind (SourceKind);
 
     double getLengthBeats() const;  // of the selection
     double getRegionSeconds() const { return getLengthBeats() * 60.0 / getTempo(); }
@@ -126,7 +128,7 @@ private:
     juce::CriticalSection jobLock;
     std::optional<Job> pendingJob;
     int jobCounter = 0;
-    struct Result { std::shared_ptr<const Source> source; Activations activations; juce::String error; bool keepNotes = false; int id = 0; };
+    struct Result { std::shared_ptr<const Source> source; Activations activations; std::vector<float> modelAudio; juce::String error; bool keepNotes = false; int id = 0; };
     std::optional<Result> finished;
     std::atomic<int> currentJob { 0 };
 
@@ -135,9 +137,10 @@ private:
     juce::String error, missingFile;
     std::shared_ptr<const Source> source;
     Activations activations;
+    std::vector<float> modelAudio;   // what the model heard: mono at BasicPitch::sampleRate, for the note levels
     std::vector<DetectedNote> detected;
     bool haveActivations = false;
-    int detectedSensitivity = -1;
+    int detectedSensitivity = -1, detectedKind = -1;
     std::atomic<int> version { 0 };
 
     // Recording
