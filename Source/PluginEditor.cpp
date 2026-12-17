@@ -1280,8 +1280,11 @@ void SwellChordMotionEditor::startTutorial (int step)
     };
     if (tutorial == nullptr) viewBeforeTutorial = view;
     tutorial = std::make_unique<TutorialOverlay> (std::move (steps));
-    tutorial->onClose = [this] (bool) { MessageManager::callAsync ([safe = Component::SafePointer<SwellChordMotionEditor> (this)]
-                                                                   { if (safe != nullptr) safe->closeTutorial (true); }); };
+    // SafePointer made out here: MSVC reads 'this' inside a nested lambda's init-capture as the outer lambda.
+    tutorial->onClose = [safe = Component::SafePointer<SwellChordMotionEditor> (this)] (bool)
+    {
+        MessageManager::callAsync ([safe] { if (safe != nullptr) safe->closeTutorial (true); });
+    };
     content.addAndMakeVisible (*tutorial);
     tutorial->setBounds (0, 0, baseWidth, baseHeight);
     tutorial->show (step);

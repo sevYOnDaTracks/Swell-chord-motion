@@ -131,7 +131,7 @@ std::vector<DetectedNote> BasicPitch::notes (const Activations& act, const NoteS
     const int T = act.frames;
     if (T < 3) return result;
     constexpr int K = keys;
-    auto at = [] (int t, int k) { return (size_t) t * K + (size_t) k; };
+    auto at = [] (int t, int k) { return (size_t) t * (size_t) keys + (size_t) k; };
 
     std::vector<float> frames = act.note, onsets = act.onset;
     // constrain_frequency()

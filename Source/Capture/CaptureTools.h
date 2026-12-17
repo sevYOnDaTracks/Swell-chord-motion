@@ -364,8 +364,9 @@ inline ChordEngine::Progression detectChords (const std::vector<CapturedNote>& n
     const int major[] { 0, 2, 4, 5, 7, 9, 11 }, minor[] { 0, 2, 3, 5, 7, 8, 10 };
     auto inKey = [&] (int pc)
     {
-        for (int s : key.minor ? minor : major)
-            if ((key.tonic + s) % 12 == pc) return true;
+        const int* scale = key.minor ? minor : major; // MSVC: no range-for over a ternary of arrays
+        for (int i = 0; i < 7; ++i)
+            if ((key.tonic + scale[i]) % 12 == pc) return true;
         return false;
     };
 
