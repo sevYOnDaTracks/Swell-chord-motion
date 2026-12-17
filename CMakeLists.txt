@@ -135,6 +135,14 @@ if(SWELL_BUILD_TESTS)
         $<TARGET_PROPERTY:SwellChordMotion,COMPILE_DEFINITIONS>)
     add_test(NAME Capture COMMAND SwellCapture)
 
+    # Developer tool (not a test): the transcription of an audio file, to compare and tune on real files
+    add_executable(SwellCaptureCli Tests/CaptureCli.cpp)
+    target_link_libraries(SwellCaptureCli PRIVATE SwellChordMotion)
+    target_include_directories(SwellCaptureCli PRIVATE Source
+        $<TARGET_PROPERTY:SwellChordMotion,INCLUDE_DIRECTORIES>)
+    target_compile_definitions(SwellCaptureCli PRIVATE
+        $<TARGET_PROPERTY:SwellChordMotion,COMPILE_DEFINITIONS>)
+
     # Language chosen in the plug-in (over the Swell Audio app's), applied at once; Settings menu; guided tour
     add_executable(SwellLanguage Tests/Language.cpp)
     target_link_libraries(SwellLanguage PRIVATE SwellChordMotion)
